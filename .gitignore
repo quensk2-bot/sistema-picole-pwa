@@ -1,0 +1,4 @@
+.vercel
+backup_picole_*.json
+*.backup.json
+backups/
