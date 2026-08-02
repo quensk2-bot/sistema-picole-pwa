@@ -53,6 +53,7 @@ let promoPhotoFile = null;
 let deferredInstallPrompt = null;
 let backupDebounceTimer = null;
 let suppressBackupAutoMark = false;
+let lastLayoutWidth = window.innerWidth;
 let backupSession = {
   authenticated: false,
   expiresAt: null,
@@ -695,6 +696,23 @@ function getLossesCost(period = "all", start = "", end = "") {
 
 function isMobileCards() {
   return window.innerWidth < 640;
+}
+
+function handleWindowResize() {
+  const currentWidth = window.innerWidth;
+  const widthDelta = Math.abs(currentWidth - lastLayoutWidth);
+  const activeTag = document.activeElement ? document.activeElement.tagName : "";
+  const editingField = ["INPUT", "TEXTAREA", "SELECT"].includes(activeTag);
+
+  // Em mobile, abrir teclado pode disparar resize com pequena variacao.
+  // Ignora esse caso para nao resetar campos enquanto a pessoa digita.
+  if (editingField && widthDelta <= 60) {
+    return;
+  }
+
+  if (widthDelta === 0) return;
+  lastLayoutWidth = currentWidth;
+  renderAll();
 }
 
 function renderMobileCards(container, cards) {
@@ -3318,7 +3336,7 @@ function bindEvents() {
     applyBackupSyncPatch({ status: "offline", pending: true, lastError: "Sem internet." });
   });
 
-  window.addEventListener("resize", () => renderAll());
+  window.addEventListener("resize", handleWindowResize);
 
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
