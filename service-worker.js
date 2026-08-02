@@ -1,4 +1,4 @@
-const CACHE_VERSION = "picole-cache-v4";
+const CACHE_VERSION = "picole-cache-v5";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -6,8 +6,11 @@ const CORE_ASSETS = [
   "/app.js",
   "/manifest.json",
   "/service-worker.js",
-  "/assets/icon-192.svg",
-  "/assets/icon-512.svg"
+  "/assets/icon-192.png",
+  "/assets/icon-512.png",
+  "/assets/icon-maskable-192.png",
+  "/assets/icon-maskable-512.png",
+  "/assets/branding/delicia-da-ziany.png"
 ];
 
 self.addEventListener("install", (event) => {

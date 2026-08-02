@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f766e" />
   <link rel="manifest" href="manifest.json" />
-  <title>Sistema de Picole</title>
+  <title>Delícia da Ziany</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-row">
+      <img class="brand-logo" src="assets/branding/delicia-da-ziany.png" alt="Delícia da Ziany" />
       <div>
-        <h1>Sistema de Picole</h1>
-        <p>Controle simples de producao e vendas</p>
+        <h1>Delícia da Ziany</h1>
+        <p>Producao, vendas e controle financeiro</p>
       </div>
       <div class="topbar-actions">
         <button id="install-app" class="ghost-top" type="button" hidden>Instalar aplicativo</button>
@@ -25,6 +26,14 @@
   <main class="app">
     <section id="view-painel" class="view active">
       <h2>Painel Inicial</h2>
+      <article class="card brand-welcome">
+        <img class="brand-welcome-logo" src="assets/branding/delicia-da-ziany.png" alt="Marca Delicia da Ziany" />
+        <div>
+          <h3>Delícia da Ziany</h3>
+          <p>Bem-vinda ao controle da Delícia da Ziany 🍦</p>
+          <p>Pedidos: 65 8467-9634</p>
+        </div>
+      </article>
       <article class="card">
         <h3>Acoes rapidas</h3>
         <div class="quick-actions">
@@ -620,6 +629,7 @@
         </label>
         <div class="actions">
           <button type="button" id="promo-generate">Gerar mensagem</button>
+          <button type="button" id="promo-use-brand" class="ghost">Usar arte da marca</button>
           <button type="button" id="promo-copy" class="ghost">Copiar texto</button>
           <button type="button" id="promo-share">Compartilhar</button>
           <button type="button" id="promo-whatsapp" class="ghost">Abrir WhatsApp</button>

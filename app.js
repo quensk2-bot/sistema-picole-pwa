@@ -1,6 +1,9 @@
 const STORAGE_KEY = "picole_app_v1";
 const SETTINGS_KEY = "picole_app_settings_v1";
-const APP_VERSION = "v3.1.0";
+const APP_VERSION = "v3.2.0";
+const BRAND_NAME = "Delícia da Ziany";
+const BRAND_PHONE = "65 8467-9634";
+const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
 
 const initialState = {
   ingredients: [],
@@ -180,6 +183,7 @@ const el = {
   promoMessage: document.getElementById("promo-message"),
   promoPhoto: document.getElementById("promo-photo"),
   promoGenerate: document.getElementById("promo-generate"),
+  promoUseBrand: document.getElementById("promo-use-brand"),
   promoCopy: document.getElementById("promo-copy"),
   promoShare: document.getElementById("promo-share"),
   promoWhatsapp: document.getElementById("promo-whatsapp"),
@@ -2479,12 +2483,19 @@ function handleReceivablesTableClick(event) {
 }
 
 const promoTemplates = {
-  producao: "🍦 Producao fresquinha de hoje!\n\nSabor: [SABOR]\nValor: [PRECO]\n[QTD]\n\nFaca seu pedido pelo WhatsApp.",
-  novo: "✨ Temos novidade!\n\nChegou o picole de [SABOR].\n\nValor: [PRECO]\n\nExperimente e faca sua encomenda.",
-  ultimas: "⚠️ Ultimas unidades!\n\nPicole de [SABOR] por [PRECO].\n[QTD]\n\nGaranta o seu.",
-  encomendas: "📦 Encomendas abertas!\n\nTemos picole de [SABOR].\n\nValor: [PRECO]\n\nEntre em contato para fazer seu pedido.",
-  promocao: "🔥 Promocao!\n\nPicole de [SABOR] por [PRECO].\n[QTD]\n\nAproveite enquanto durar o estoque."
+  producao: "🍦 Delícia da Ziany\n\nProducao fresquinha de hoje!\n\nSabor: [SABOR]\nValor: [PRECO]\n[QTD]\n\nPedidos: 65 8467-9634",
+  novo: "✨ Delícia da Ziany\n\nTemos novidade!\nChegou o picole de [SABOR].\n\nValor: [PRECO]\n\nPedidos: 65 8467-9634",
+  ultimas: "⚠️ Ultimas unidades\n\nPicole de [SABOR] por [PRECO].\n[QTD]\n\nDelícia da Ziany | 65 8467-9634",
+  encomendas: "📦 Encomendas abertas\n\nDelícia da Ziany\nSabor: [SABOR]\nValor: [PRECO]\n\nPedidos: 65 8467-9634",
+  promocao: "🔥 Promocao\n\nPicole de [SABOR] por [PRECO].\n[QTD]\n\nDelícia da Ziany\n65 8467-9634"
 };
+
+function useBrandArtOnPromo() {
+  promoPhotoUrl = BRAND_ART_PATH;
+  promoPhotoFile = null;
+  renderPromoPreview();
+  showToast("Arte da marca aplicada na postagem.");
+}
 
 function generatePromoMessage() {
   const stock = getProductStockByRecipeId(el.promoProduct.value);
@@ -2503,7 +2514,7 @@ function generatePromoMessage() {
 }
 
 function renderPromoPreview() {
-  const text = el.promoMessage.value || "Gere uma mensagem para visualizar.";
+  const text = el.promoMessage.value || `Gere uma mensagem da ${BRAND_NAME} para visualizar.`;
   const imageHtml = promoPhotoUrl ? `<img src="${promoPhotoUrl}" alt="Foto da divulgacao" />` : "";
   el.promoPreview.innerHTML = `${imageHtml}<pre>${text}</pre>`;
 }
@@ -2784,6 +2795,7 @@ function bindEvents() {
   el.promoTemplate.addEventListener("change", generatePromoMessage);
   el.promoMessage.addEventListener("input", renderPromoPreview);
   el.promoGenerate.addEventListener("click", generatePromoMessage);
+  el.promoUseBrand.addEventListener("click", useBrandArtOnPromo);
   el.promoCopy.addEventListener("click", copyPromoMessage);
   el.promoShare.addEventListener("click", sharePromo);
   el.promoWhatsapp.addEventListener("click", openWhatsAppPromo);
@@ -2844,7 +2856,7 @@ function init() {
   }, 200);
 
   // Versao atual para diagnostico.
-  console.info(`Sistema de Picole ${APP_VERSION}`);
+  console.info(`${BRAND_NAME} ${APP_VERSION}`);
 }
 
 init();
