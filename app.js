@@ -1,6 +1,6 @@
 const STORAGE_KEY = "picole_app_v1";
 const SETTINGS_KEY = "picole_app_settings_v1";
-const APP_VERSION = "v3.2.1";
+const APP_VERSION = "v3.2.2";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
@@ -65,6 +65,7 @@ const el = {
   views: document.querySelectorAll(".view"),
   tabs: document.querySelectorAll(".tab"),
   toast: document.getElementById("toast"),
+  appVersionIndicator: document.getElementById("app-version-indicator"),
 
   installApp: document.getElementById("install-app"),
   updateApp: document.getElementById("update-app"),
@@ -3385,6 +3386,10 @@ function init() {
   }
 
   registerServiceWorker();
+
+  if (el.appVersionIndicator) {
+    el.appVersionIndicator.textContent = `Versao: ${APP_VERSION}`;
+  }
 
   setTimeout(() => {
     focusSelector("#ingredient-name");
