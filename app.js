@@ -4,8 +4,9 @@ const APP_VERSION = "v3.2.0";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const DRIVE_BACKUP_FILENAME = "backup_picole_drive.json";
+const BACKUP_SCHEMA_VERSION = 1;
+const BACKUP_MAX_BYTES = 2 * 1024 * 1024;
+const AUTO_BACKUP_DELAY_MS = 45000;
 
 const initialState = {
   ingredients: [],
@@ -22,6 +23,17 @@ const initialState = {
     lastExportAt: null,
     recordsCount: 0,
     fileSizeBytes: 0
+  },
+  backupSync: {
+    deviceId: "",
+    lastLocalChangeAt: null,
+    lastSuccessfulBackupAt: null,
+    lastBackupHash: "",
+    pending: false,
+    status: "idle",
+    lastAttemptAt: null,
+    lastSizeBytes: 0,
+    lastError: null
   }
 };
 
@@ -39,8 +51,14 @@ let currentRecipeItems = [];
 let promoPhotoUrl = "";
 let promoPhotoFile = null;
 let deferredInstallPrompt = null;
-let googleAccessToken = "";
-let googleTokenClient = null;
+let backupDebounceTimer = null;
+let suppressBackupAutoMark = false;
+let backupSession = {
+  authenticated: false,
+  expiresAt: null,
+  repoStatus: "nao_configurado",
+  repoVisibility: "desconhecido"
+};
 
 const el = {
   views: document.querySelectorAll(".view"),
@@ -198,12 +216,15 @@ const el = {
   backupInfo: document.getElementById("backup-info"),
   exportBackup: document.getElementById("export-backup"),
   importBackup: document.getElementById("import-backup"),
-  googleClientId: document.getElementById("google-client-id"),
-  saveGoogleClientId: document.getElementById("save-google-client-id"),
-  googleSignin: document.getElementById("google-signin"),
-  driveUpload: document.getElementById("drive-upload"),
-  driveRestore: document.getElementById("drive-restore"),
-  driveStatus: document.getElementById("drive-status"),
+  backupPassword: document.getElementById("backup-password"),
+  backupLogin: document.getElementById("backup-login"),
+  backupSaveNow: document.getElementById("backup-save-now"),
+  backupList: document.getElementById("backup-list"),
+  backupRestore: document.getElementById("backup-restore"),
+  backupDelete: document.getElementById("backup-delete"),
+  backupLogout: document.getElementById("backup-logout"),
+  backupListSelect: document.getElementById("backup-list-select"),
+  backupOnlineStatus: document.getElementById("backup-online-status"),
 
   confirmModal: document.getElementById("confirm-modal"),
   confirmTitle: document.getElementById("confirm-title"),
@@ -411,6 +432,18 @@ function normalizeState(raw) {
     fileSizeBytes: Number(normalized.backupInfo.fileSizeBytes || 0)
   };
 
+  normalized.backupSync = {
+    deviceId: normalized.backupSync?.deviceId || "",
+    lastLocalChangeAt: normalized.backupSync?.lastLocalChangeAt || null,
+    lastSuccessfulBackupAt: normalized.backupSync?.lastSuccessfulBackupAt || null,
+    lastBackupHash: normalized.backupSync?.lastBackupHash || "",
+    pending: Boolean(normalized.backupSync?.pending),
+    status: normalized.backupSync?.status || "idle",
+    lastAttemptAt: normalized.backupSync?.lastAttemptAt || null,
+    lastSizeBytes: Number(normalized.backupSync?.lastSizeBytes || 0),
+    lastError: normalized.backupSync?.lastError || null
+  };
+
   return normalized;
 }
 
@@ -419,22 +452,16 @@ function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
       return {
-        lastSalePayment: "dinheiro",
-        googleClientId: "",
-        driveBackupFileId: ""
+        lastSalePayment: "dinheiro"
       };
     }
     const parsed = JSON.parse(raw);
     return {
-      lastSalePayment: parsed.lastSalePayment || "dinheiro",
-      googleClientId: parsed.googleClientId || "",
-      driveBackupFileId: parsed.driveBackupFileId || ""
+      lastSalePayment: parsed.lastSalePayment || "dinheiro"
     };
   } catch {
     return {
-      lastSalePayment: "dinheiro",
-      googleClientId: "",
-      driveBackupFileId: ""
+      lastSalePayment: "dinheiro"
     };
   }
 }
@@ -455,6 +482,9 @@ function loadState() {
 
 function saveState() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (!suppressBackupAutoMark && state && state.backupSync) {
+    markBackupPendingAndSchedule();
+  }
 }
 
 function showToast(message) {
@@ -2658,197 +2688,410 @@ function importBackup(event) {
   reader.readAsText(file);
 }
 
-function renderDriveStatus(text) {
-  if (!el.driveStatus) return;
+function ensureDeviceId() {
+  if (state.backupSync.deviceId) return state.backupSync.deviceId;
+  state.backupSync.deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  suppressBackupAutoMark = true;
+  saveState();
+  suppressBackupAutoMark = false;
+  return state.backupSync.deviceId;
+}
 
-  const hasClientId = Boolean((settings.googleClientId || "").trim());
-  const tokenOk = Boolean(googleAccessToken);
-  const fileId = settings.driveBackupFileId || "-";
-  const custom = text ? `<br />Status: <strong>${text}</strong>` : "";
+function compactBackupData() {
+  return {
+    ingredients: state.ingredients,
+    recipes: state.recipes,
+    productions: state.productions,
+    productsStock: state.productsStock,
+    financialEntries: state.financialEntries,
+    sales: state.sales,
+    receivables: state.receivables,
+    payables: state.payables,
+    adjustments: state.stockAdjustments,
+    losses: state.losses
+  };
+}
 
-  if (el.googleClientId && document.activeElement !== el.googleClientId) {
-    el.googleClientId.value = settings.googleClientId || "";
-  }
+async function sha256Hex(text) {
+  const encoded = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest("SHA-256", encoded);
+  const arr = Array.from(new Uint8Array(hash));
+  return arr.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
-  if (el.googleSignin) el.googleSignin.disabled = !hasClientId;
-  if (el.driveUpload) el.driveUpload.disabled = !hasClientId;
-  if (el.driveRestore) el.driveRestore.disabled = !hasClientId;
+function buildBackupPayload(source = "automatic") {
+  return {
+    app: BRAND_NAME,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    createdAt: new Date().toISOString(),
+    source,
+    deviceId: ensureDeviceId(),
+    data: compactBackupData()
+  };
+}
 
-  el.driveStatus.innerHTML = `
-    Client ID configurado: <strong>${hasClientId ? "sim" : "nao"}</strong><br />
-    Sessao Google ativa: <strong>${tokenOk ? "sim" : "nao"}</strong><br />
-    Backup Drive ID: <strong>${fileId}</strong>
-    ${custom}
+function validateBackupPayload(payload) {
+  if (!payload || typeof payload !== "object") return false;
+  if (payload.app !== BRAND_NAME) return false;
+  if (Number(payload.schemaVersion) !== BACKUP_SCHEMA_VERSION) return false;
+  if (!payload.data || typeof payload.data !== "object") return false;
+  const keys = [
+    "ingredients",
+    "recipes",
+    "productions",
+    "productsStock",
+    "financialEntries",
+    "sales",
+    "receivables",
+    "payables",
+    "adjustments",
+    "losses"
+  ];
+  return keys.every((k) => Array.isArray(payload.data[k]));
+}
+
+function applyBackupSyncPatch(patch) {
+  state.backupSync = {
+    ...state.backupSync,
+    ...patch
+  };
+  suppressBackupAutoMark = true;
+  saveState();
+  suppressBackupAutoMark = false;
+  renderBackupOnlineStatus();
+}
+
+function backupStatusLabel(status) {
+  if (status === "saving") return "Salvando";
+  if (status === "pending") return "Alteracoes pendentes";
+  if (status === "offline") return "Sem internet";
+  if (status === "error") return "Erro no backup";
+  if (status === "expired") return "Sessao expirada";
+  if (status === "protected") return "Protegido";
+  return "Inativo";
+}
+
+function toDateTimeBR(iso) {
+  if (!iso) return "-";
+  return new Date(iso).toLocaleString("pt-BR");
+}
+
+function renderBackupOnlineStatus(message = "") {
+  if (!el.backupOnlineStatus) return;
+
+  const s = state.backupSync || initialState.backupSync;
+  const auth = backupSession.authenticated ? "sim" : "nao";
+  const integration = backupSession.repoStatus || "desconhecido";
+  const visibility = backupSession.repoVisibility || "desconhecido";
+  const protectedState = backupStatusLabel(s.status || "idle");
+  const pending = s.pending ? "sim" : "nao";
+  const err = s.lastError || "-";
+  const size = s.lastSizeBytes ? `${(s.lastSizeBytes / 1024).toFixed(1).replace(".", ",")} KB` : "-";
+  const extra = message ? `<br />Mensagem: <strong>${message}</strong>` : "";
+
+  el.backupOnlineStatus.innerHTML = `
+    Estado: <strong>${protectedState}</strong><br />
+    Sessao ativa: <strong>${auth}</strong><br />
+    Integracao: <strong>${integration}</strong><br />
+    Repositorio: <strong>${visibility}</strong><br />
+    Ultimo backup: <strong>${toDateTimeBR(s.lastSuccessfulBackupAt)}</strong><br />
+    Ultima tentativa: <strong>${toDateTimeBR(s.lastAttemptAt)}</strong><br />
+    Alteracoes pendentes: <strong>${pending}</strong><br />
+    Tamanho ultimo backup: <strong>${size}</strong><br />
+    Dispositivo: <strong>${s.deviceId || "-"}</strong><br />
+    Erro: <strong>${err}</strong>
+    ${extra}
   `;
+
+  const canUse = backupSession.authenticated;
+  if (el.backupSaveNow) el.backupSaveNow.disabled = !canUse;
+  if (el.backupList) el.backupList.disabled = !canUse;
+  if (el.backupRestore) el.backupRestore.disabled = !canUse;
+  if (el.backupDelete) el.backupDelete.disabled = !canUse;
+  if (el.backupLogout) el.backupLogout.disabled = !canUse;
 }
 
-function saveGoogleClientId() {
-  if (!el.googleClientId) return;
+async function backupApi(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    },
+    ...options
+  });
 
-  settings.googleClientId = (el.googleClientId.value || "").trim();
-  googleAccessToken = "";
-  googleTokenClient = null;
-  saveSettings();
-  initGoogleTokenClient();
-  renderDriveStatus(settings.googleClientId ? "Client ID salvo." : "Client ID removido.");
-  showToast(settings.googleClientId ? "Client ID salvo." : "Client ID removido.");
-}
-
-function initGoogleTokenClient() {
-  const clientId = (settings.googleClientId || "").trim();
-  if (!clientId) return false;
-  if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) return false;
-
+  let payload = null;
   try {
-    googleTokenClient = window.google.accounts.oauth2.initTokenClient({
-      client_id: clientId,
-      scope: DRIVE_SCOPE,
-      callback: () => {}
-    });
-    return true;
+    payload = await res.json();
   } catch {
-    googleTokenClient = null;
-    return false;
+    payload = null;
   }
-}
 
-function ensureGoogleToken(interactive = true) {
-  return new Promise((resolve, reject) => {
-    if (!settings.googleClientId) {
-      reject(new Error("Configure o Client ID primeiro."));
-      return;
-    }
-    if (!googleTokenClient && !initGoogleTokenClient()) {
-      reject(new Error("SDK do Google nao carregou. Recarregue a pagina."));
-      return;
-    }
-
-    googleTokenClient.callback = (resp) => {
-      if (!resp || resp.error) {
-        reject(new Error(resp?.error || "Falha na autenticacao Google."));
-        return;
-      }
-      googleAccessToken = resp.access_token || "";
-      resolve(googleAccessToken);
-    };
-
-    try {
-      googleTokenClient.requestAccessToken({ prompt: interactive ? "consent" : "" });
-    } catch {
-      reject(new Error("Nao foi possivel abrir autenticacao Google."));
-    }
-  });
-}
-
-async function driveFindBackupFileId(token) {
-  const query = encodeURIComponent(`name='${DRIVE_BACKUP_FILENAME}' and trashed=false`);
-  const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&pageSize=10`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` }
-  });
   if (!res.ok) {
-    throw new Error("Nao foi possivel listar arquivos no Drive.");
+    const err = new Error(payload?.error || "Falha na API de backup.");
+    err.statusCode = res.status;
+    throw err;
   }
-  const data = await res.json();
-  return Array.isArray(data.files) && data.files[0] ? data.files[0].id : "";
+  return payload;
 }
 
-function buildDriveMultipartBody(metadata, jsonPayload, boundary) {
-  return [
-    `--${boundary}`,
-    "Content-Type: application/json; charset=UTF-8",
-    "",
-    JSON.stringify(metadata),
-    `--${boundary}`,
-    "Content-Type: application/json",
-    "",
-    jsonPayload,
-    `--${boundary}--`
-  ].join("\r\n");
+function clearBackupPasswordInput() {
+  if (el.backupPassword) el.backupPassword.value = "";
 }
 
-async function driveUploadBackup() {
+async function fetchBackupStatus() {
   try {
-    renderDriveStatus("Autenticando no Google...");
-    const token = await ensureGoogleToken(true);
-    const payload = JSON.stringify(state, null, 2);
-    let fileId = settings.driveBackupFileId || "";
-    if (!fileId) fileId = await driveFindBackupFileId(token);
+    const status = await backupApi("/api/backup/status", { method: "GET" });
+    backupSession.authenticated = Boolean(status.authenticated);
+    backupSession.expiresAt = status.expiresAt || null;
+    backupSession.repoStatus = status.repoStatus || "desconhecido";
+    backupSession.repoVisibility = status.repoVisibility || "desconhecido";
 
-    const boundary = `batch_${Date.now()}`;
-    const metadata = { name: DRIVE_BACKUP_FILENAME, mimeType: "application/json" };
-    const body = buildDriveMultipartBody(metadata, payload, boundary);
-    const isUpdate = Boolean(fileId);
-    const endpoint = isUpdate
-      ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart&fields=id,name,modifiedTime,size`
-      : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size";
+    if (status.lastBackup) {
+      applyBackupSyncPatch({
+        lastSuccessfulBackupAt: status.lastBackup.createdAt || state.backupSync.lastSuccessfulBackupAt,
+        status: backupSession.authenticated ? "protected" : state.backupSync.status
+      });
+    }
 
-    const res = await fetch(endpoint, {
-      method: isUpdate ? "PATCH" : "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": `multipart/related; boundary=${boundary}`
-      },
-      body
+    renderBackupOnlineStatus();
+  } catch {
+    renderBackupOnlineStatus("API offline no momento.");
+  }
+}
+
+async function loginBackupSession() {
+  const password = (el.backupPassword?.value || "").trim();
+  if (!password) {
+    showToast("Informe a senha do backup.");
+    return;
+  }
+
+  try {
+    const data = await backupApi("/api/backup/login", {
+      method: "POST",
+      body: JSON.stringify({ password })
+    });
+    backupSession.authenticated = Boolean(data.authenticated);
+    backupSession.expiresAt = data.expiresAt || null;
+    clearBackupPasswordInput();
+    applyBackupSyncPatch({ status: "protected", lastError: null });
+    showToast("Sessao de backup iniciada.");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Falha no login do backup.";
+    applyBackupSyncPatch({ status: "error", lastError: msg });
+    showToast(msg);
+  }
+}
+
+async function logoutBackupSession() {
+  try {
+    await backupApi("/api/backup/logout", { method: "POST", body: JSON.stringify({}) });
+  } catch {
+    // ignora falha de logout remoto
+  }
+  backupSession.authenticated = false;
+  backupSession.expiresAt = null;
+  applyBackupSyncPatch({ status: "idle" });
+  renderBackupOnlineStatus("Sessao encerrada.");
+  showToast("Sessao encerrada.");
+}
+
+async function doBackupSave(source = "manual") {
+  if (!backupSession.authenticated) {
+    applyBackupSyncPatch({ status: "expired", pending: true });
+    renderBackupOnlineStatus("Sessao expirada. Entre novamente.");
+    return;
+  }
+
+  if (!navigator.onLine) {
+    applyBackupSyncPatch({ status: "offline", pending: true, lastError: "Sem internet." });
+    return;
+  }
+
+  const payloadObj = buildBackupPayload(source);
+  if (!validateBackupPayload(payloadObj)) {
+    applyBackupSyncPatch({ status: "error", lastError: "Estrutura de backup invalida." });
+    return;
+  }
+
+  const payload = JSON.stringify(payloadObj);
+  const sizeBytes = new Blob([payload]).size;
+  if (sizeBytes > BACKUP_MAX_BYTES) {
+    applyBackupSyncPatch({ status: "error", lastError: "Backup excede o tamanho maximo permitido." });
+    return;
+  }
+
+  const hash = await sha256Hex(payload);
+  if (hash === state.backupSync.lastBackupHash && source !== "manual") {
+    applyBackupSyncPatch({ pending: false, status: "protected" });
+    return;
+  }
+
+  applyBackupSyncPatch({
+    status: "saving",
+    pending: true,
+    lastAttemptAt: new Date().toISOString(),
+    lastError: null
+  });
+
+  try {
+    await backupApi("/api/backup/save", {
+      method: "POST",
+      body: JSON.stringify({ backup: payloadObj })
     });
 
-    if (!res.ok) {
-      throw new Error("Falha ao enviar backup para o Drive.");
-    }
-
-    const saved = await res.json();
-    settings.driveBackupFileId = saved.id || fileId || "";
-    saveSettings();
-    renderDriveStatus("Backup enviado para o Drive.");
-    showToast("Backup enviado para o Drive.");
+    applyBackupSyncPatch({
+      status: "protected",
+      pending: false,
+      lastSuccessfulBackupAt: new Date().toISOString(),
+      lastBackupHash: hash,
+      lastSizeBytes: sizeBytes,
+      lastError: null
+    });
+    renderBackupOnlineStatus("Backup enviado.");
+    if (source === "manual") showToast("Backup enviado com sucesso.");
   } catch (err) {
-    renderDriveStatus("Erro ao enviar backup.");
-    showToast(err instanceof Error ? err.message : "Falha ao enviar backup.");
+    const msg = err instanceof Error ? err.message : "Falha ao enviar backup.";
+    const statusCode = err && typeof err === "object" ? err.statusCode : 0;
+    const status = statusCode === 401 ? "expired" : "error";
+    applyBackupSyncPatch({ status, pending: true, lastError: msg });
+    renderBackupOnlineStatus(msg);
+    if (source === "manual") showToast(msg);
   }
 }
 
-async function driveRestoreBackup() {
-  const ok = await confirmAction("Deseja substituir os dados atuais pelo backup do Drive?", "Restaurar do Drive");
+function scheduleAutoBackup() {
+  if (backupDebounceTimer) {
+    clearTimeout(backupDebounceTimer);
+  }
+  backupDebounceTimer = setTimeout(() => {
+    doBackupSave("automatic");
+  }, AUTO_BACKUP_DELAY_MS);
+}
+
+function markBackupPendingAndSchedule() {
+  applyBackupSyncPatch({
+    pending: true,
+    status: navigator.onLine ? "pending" : "offline",
+    lastLocalChangeAt: new Date().toISOString()
+  });
+  scheduleAutoBackup();
+}
+
+async function listRemoteBackups() {
+  if (!backupSession.authenticated) {
+    showToast("Entre no backup para listar arquivos.");
+    return;
+  }
+  try {
+    const data = await backupApi("/api/backup/list", { method: "GET" });
+    const files = Array.isArray(data.items) ? data.items : [];
+    el.backupListSelect.innerHTML = "";
+    if (!files.length) {
+      el.backupListSelect.innerHTML = '<option value="">Sem backups encontrados</option>';
+    } else {
+      files.forEach((item) => {
+        const opt = document.createElement("option");
+        const dt = item.createdAt ? new Date(item.createdAt).toLocaleString("pt-BR") : "-";
+        opt.value = item.id;
+        opt.textContent = `${dt} | ${(Number(item.size || 0) / 1024).toFixed(1).replace(".", ",")} KB | ${item.name}`;
+        el.backupListSelect.appendChild(opt);
+      });
+    }
+    renderBackupOnlineStatus("Lista atualizada.");
+    showToast("Backups carregados.");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Falha ao listar backups.";
+    applyBackupSyncPatch({ status: "error", lastError: msg });
+    showToast(msg);
+  }
+}
+
+async function restoreRemoteBackup() {
+  if (!backupSession.authenticated) {
+    showToast("Entre no backup para restaurar.");
+    return;
+  }
+  const id = el.backupListSelect?.value || "";
+  if (!id) {
+    showToast("Selecione um backup para restaurar.");
+    return;
+  }
+
+  try {
+    const res = await backupApi(`/api/backup/restore?id=${encodeURIComponent(id)}`, { method: "GET" });
+    const payload = res?.backup;
+    if (!validateBackupPayload(payload)) {
+      throw new Error("Backup remoto invalido.");
+    }
+
+    const labelDate = payload.createdAt ? new Date(payload.createdAt).toLocaleString("pt-BR") : "-";
+    const labelDevice = payload.deviceId || "-";
+    const ok = await confirmAction(
+      `Backup: ${labelDate} | Dispositivo: ${labelDevice}. Confirmar restauracao?`,
+      "Restaurar backup"
+    );
+    if (!ok) return;
+
+    const before = JSON.stringify(state, null, 2);
+    const backupName = `before_restore_${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+    const blob = new Blob([before], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = backupName;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    const remoteData = payload.data || {};
+    state = normalizeState({
+      ...state,
+      ingredients: remoteData.ingredients || [],
+      recipes: remoteData.recipes || [],
+      productions: remoteData.productions || [],
+      productsStock: remoteData.productsStock || [],
+      financialEntries: remoteData.financialEntries || [],
+      sales: remoteData.sales || [],
+      receivables: remoteData.receivables || [],
+      payables: remoteData.payables || [],
+      stockAdjustments: remoteData.adjustments || [],
+      losses: remoteData.losses || []
+    });
+
+    saveState();
+    renderAll();
+    markBackupPendingAndSchedule();
+    showToast("Backup restaurado. Copia local anterior exportada.");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Falha ao restaurar backup.";
+    applyBackupSyncPatch({ status: "error", lastError: msg });
+    showToast(msg);
+  }
+}
+
+async function deleteRemoteBackup() {
+  if (!backupSession.authenticated) {
+    showToast("Entre no backup para excluir.");
+    return;
+  }
+  const id = el.backupListSelect?.value || "";
+  if (!id) {
+    showToast("Selecione um backup para excluir.");
+    return;
+  }
+  const ok = await confirmAction("Deseja excluir o backup selecionado?", "Excluir backup");
   if (!ok) return;
 
   try {
-    renderDriveStatus("Buscando backup no Drive...");
-    const token = await ensureGoogleToken(true);
-    let fileId = settings.driveBackupFileId || "";
-    if (!fileId) fileId = await driveFindBackupFileId(token);
-    if (!fileId) {
-      throw new Error("Nenhum backup do Drive foi encontrado.");
-    }
-
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!res.ok) {
-      throw new Error("Falha ao baixar backup do Drive.");
-    }
-
-    const parsed = await res.json();
-    state = normalizeState(parsed);
-    settings.driveBackupFileId = fileId;
-    saveSettings();
-    saveState();
-    renderAll();
-    renderDriveStatus("Backup restaurado do Drive.");
-    showToast("Backup restaurado do Drive.");
+    await backupApi(`/api/backup/delete?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    showToast("Backup excluido.");
+    await listRemoteBackups();
   } catch (err) {
-    renderDriveStatus("Erro ao restaurar backup.");
-    showToast(err instanceof Error ? err.message : "Falha ao restaurar backup.");
-  }
-}
-
-async function googleDriveSignIn() {
-  try {
-    await ensureGoogleToken(true);
-    renderDriveStatus("Google conectado.");
-    showToast("Google conectado.");
-  } catch (err) {
-    renderDriveStatus("Falha na conexao Google.");
-    showToast(err instanceof Error ? err.message : "Falha na conexao Google.");
+    const msg = err instanceof Error ? err.message : "Falha ao excluir backup.";
+    applyBackupSyncPatch({ status: "error", lastError: msg });
+    showToast(msg);
   }
 }
 
@@ -2875,7 +3118,7 @@ function renderAll() {
   renderProductionPreview();
   renderPromoPreview();
   renderBackupInfo();
-  renderDriveStatus();
+  renderBackupOnlineStatus();
   computeSaleTotals();
 }
 
@@ -3031,10 +3274,21 @@ function bindEvents() {
 
   el.exportBackup.addEventListener("click", exportBackup);
   el.importBackup.addEventListener("change", importBackup);
-  el.saveGoogleClientId.addEventListener("click", saveGoogleClientId);
-  el.googleSignin.addEventListener("click", googleDriveSignIn);
-  el.driveUpload.addEventListener("click", driveUploadBackup);
-  el.driveRestore.addEventListener("click", driveRestoreBackup);
+  el.backupLogin.addEventListener("click", loginBackupSession);
+  el.backupSaveNow.addEventListener("click", () => doBackupSave("manual"));
+  el.backupList.addEventListener("click", listRemoteBackups);
+  el.backupRestore.addEventListener("click", restoreRemoteBackup);
+  el.backupDelete.addEventListener("click", deleteRemoteBackup);
+  el.backupLogout.addEventListener("click", logoutBackupSession);
+
+  window.addEventListener("online", () => {
+    if (state.backupSync.pending) {
+      doBackupSave("automatic");
+    }
+  });
+  window.addEventListener("offline", () => {
+    applyBackupSyncPatch({ status: "offline", pending: true, lastError: "Sem internet." });
+  });
 
   window.addEventListener("resize", () => renderAll());
 
@@ -3068,8 +3322,13 @@ function init() {
   resetLossForm();
 
   bindEvents();
-  initGoogleTokenClient();
+  ensureDeviceId();
   renderAll();
+  fetchBackupStatus();
+
+  if (state.backupSync.pending && navigator.onLine) {
+    doBackupSave("automatic");
+  }
 
   registerServiceWorker();
 

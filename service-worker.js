@@ -1,4 +1,4 @@
-const CACHE_VERSION = "picole-cache-v5";
+const CACHE_VERSION = "picole-cache-v6";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -35,6 +35,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   const isHttp = url.protocol === "http:" || url.protocol === "https:";
   if (!isHttp) return;
+
+  // Endpoints privados de backup devem ser sempre rede, sem cache.
+  if (url.origin === self.location.origin && url.pathname.startsWith("/api/backup/")) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
 
   // Para navegação, tenta rede primeiro e cai no cache para manter app atualizável.
   if (event.request.mode === "navigate") {
