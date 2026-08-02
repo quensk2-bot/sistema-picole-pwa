@@ -786,13 +786,32 @@ function resetLossForm() {
 }
 
 function refreshIngredientOptions() {
+  const previous = el.recipeIngredientSelect.value;
+
   if (!state.ingredients.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Cadastre um ingrediente primeiro</option>";
     return;
   }
-  el.recipeIngredientSelect.innerHTML = state.ingredients
+
+  const addedIds = new Set(currentRecipeItems.map((item) => item.ingredientId));
+  const available = state.ingredients.filter((ing) => !addedIds.has(ing.id));
+
+  if (!available.length) {
+    el.recipeIngredientSelect.innerHTML = "<option value=''>Todos os ingredientes ja foram adicionados</option>";
+    return;
+  }
+
+  el.recipeIngredientSelect.innerHTML = available
     .map((ing) => `<option value="${ing.id}">${ing.name} (${ing.baseUnit})</option>`)
     .join("");
+
+  const keepSelected = available.some((ing) => ing.id === previous);
+  el.recipeIngredientSelect.value = keepSelected ? previous : available[0].id;
+
+  const selectedIngredient = getIngredientById(el.recipeIngredientSelect.value);
+  if (selectedIngredient) {
+    el.recipeIngredientUnit.value = selectedIngredient.baseUnit;
+  }
 }
 
 function refreshProductionRecipesOptions() {
@@ -2030,12 +2049,16 @@ function handleRecipeAddIngredient() {
   if (!areUnitsCompatible(ingredient.baseUnit, unit)) return showToast("Unidade informada nao combina com o ingrediente.");
   if (!Number.isFinite(amount) || amount <= 0) return showToast("Quantidade por picole precisa ser maior que zero.");
 
-  const qtyBase = toBaseUnit(amount, unit);
   const already = currentRecipeItems.find((item) => item.ingredientId === ingredientId);
-  if (already) already.qtyBase += qtyBase;
-  else currentRecipeItems.push({ ingredientId, qtyBase });
+  if (already) {
+    return showToast("Ingrediente ja adicionado. Remova e adicione novamente, se precisar.");
+  }
+
+  const qtyBase = toBaseUnit(amount, unit);
+  currentRecipeItems.push({ ingredientId, qtyBase });
 
   el.recipeIngredientAmount.value = "";
+  refreshIngredientOptions();
   renderCurrentRecipeItems();
 }
 
@@ -3185,6 +3208,11 @@ function bindEvents() {
   el.ingredientsTableWrap.addEventListener("click", handleIngredientsTableClick);
 
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
+  el.recipeIngredientSelect.addEventListener("change", () => {
+    const ingredient = getIngredientById(el.recipeIngredientSelect.value);
+    if (!ingredient) return;
+    el.recipeIngredientUnit.value = ingredient.baseUnit;
+  });
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
   el.recipeClear.addEventListener("click", resetRecipeForm);
