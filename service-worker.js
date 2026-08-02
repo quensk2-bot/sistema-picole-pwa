@@ -1,4 +1,4 @@
-const CACHE_VERSION = "picole-cache-v6";
+const CACHE_VERSION = "picole-cache-v7";
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -39,6 +39,26 @@ self.addEventListener("fetch", (event) => {
   // Endpoints privados de backup devem ser sempre rede, sem cache.
   if (url.origin === self.location.origin && url.pathname.startsWith("/api/backup/")) {
     event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Assets centrais do app devem priorizar rede para evitar JS/CSS antigo em PWA.
+  if (url.origin === self.location.origin && ["/app.js", "/style.css", "/index.html"].includes(url.pathname)) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(event.request);
+          if (cached) return cached;
+          return caches.match("/index.html");
+        })
+    );
     return;
   }
 
