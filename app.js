@@ -54,7 +54,7 @@ let deferredInstallPrompt = null;
 let backupDebounceTimer = null;
 let suppressBackupAutoMark = false;
 let lastLayoutWidth = window.innerWidth;
-let lockedRecipeIngredientId = "";
+let pendingRecipeIngredientId = "";
 let backupSession = {
   authenticated: false,
   expiresAt: null,
@@ -758,8 +758,7 @@ function resetIngredientForm() {
 function resetRecipeForm() {
   el.recipeForm.reset();
   el.recipeId.value = "";
-  lockedRecipeIngredientId = "";
-  el.recipeIngredientSelect.disabled = false;
+  pendingRecipeIngredientId = "";
   currentRecipeItems = [];
   renderCurrentRecipeItems();
 }
@@ -770,14 +769,20 @@ function syncRecipeUnitFromSelected() {
   el.recipeIngredientUnit.value = ingredient.baseUnit;
 }
 
-function lockRecipeIngredientSelection() {
-  lockedRecipeIngredientId = el.recipeIngredientSelect.value;
-  el.recipeIngredientSelect.disabled = true;
-}
+function ensurePendingRecipeIngredient() {
+  if (pendingRecipeIngredientId) {
+    const exists = Array.from(el.recipeIngredientSelect.options).some((opt) => opt.value === pendingRecipeIngredientId);
+    if (exists) {
+      if (el.recipeIngredientSelect.value !== pendingRecipeIngredientId) {
+        el.recipeIngredientSelect.value = pendingRecipeIngredientId;
+      }
+      syncRecipeUnitFromSelected();
+      return;
+    }
+  }
 
-function unlockRecipeIngredientSelection() {
-  lockedRecipeIngredientId = "";
-  el.recipeIngredientSelect.disabled = false;
+  pendingRecipeIngredientId = el.recipeIngredientSelect.value || "";
+  syncRecipeUnitFromSelected();
 }
 
 function resetSalesForm() {
@@ -830,7 +835,7 @@ function refreshIngredientOptions() {
 
   if (!state.ingredients.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Cadastre um ingrediente primeiro</option>";
-    unlockRecipeIngredientSelection();
+    pendingRecipeIngredientId = "";
     return;
   }
 
@@ -839,7 +844,7 @@ function refreshIngredientOptions() {
 
   if (!available.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Todos os ingredientes ja foram adicionados</option>";
-    unlockRecipeIngredientSelection();
+    pendingRecipeIngredientId = "";
     return;
   }
 
@@ -847,12 +852,10 @@ function refreshIngredientOptions() {
     .map((ing) => `<option value="${ing.id}">${ing.name} (${ing.baseUnit})</option>`)
     .join("");
 
-  const preferredId = lockedRecipeIngredientId || previous;
+  const preferredId = pendingRecipeIngredientId || previous;
   const keepSelected = available.some((ing) => ing.id === preferredId);
   el.recipeIngredientSelect.value = keepSelected ? preferredId : available[0].id;
-  if (!keepSelected) {
-    unlockRecipeIngredientSelection();
-  }
+  pendingRecipeIngredientId = el.recipeIngredientSelect.value;
 
   syncRecipeUnitFromSelected();
 }
@@ -2083,7 +2086,8 @@ async function handleIngredientSubmit(event) {
 }
 
 function handleRecipeAddIngredient() {
-  const ingredientId = lockedRecipeIngredientId || el.recipeIngredientSelect.value;
+  ensurePendingRecipeIngredient();
+  const ingredientId = pendingRecipeIngredientId || el.recipeIngredientSelect.value;
   const amount = parseNumberInput(el.recipeIngredientAmount.value || 0);
   const unit = el.recipeIngredientUnit.value;
   const ingredient = getIngredientById(ingredientId);
@@ -2101,7 +2105,6 @@ function handleRecipeAddIngredient() {
   currentRecipeItems.push({ ingredientId, qtyBase });
 
   el.recipeIngredientAmount.value = "";
-  unlockRecipeIngredientSelection();
   refreshIngredientOptions();
   renderCurrentRecipeItems();
 }
@@ -3253,23 +3256,17 @@ function bindEvents() {
 
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
   el.recipeIngredientSelect.addEventListener("change", () => {
-    if (!el.recipeIngredientSelect.disabled) {
-      lockedRecipeIngredientId = el.recipeIngredientSelect.value;
-    }
+    pendingRecipeIngredientId = el.recipeIngredientSelect.value;
     syncRecipeUnitFromSelected();
   });
+  el.recipeIngredientAmount.addEventListener("pointerdown", () => {
+    ensurePendingRecipeIngredient();
+  });
   el.recipeIngredientAmount.addEventListener("focus", () => {
-    if (el.recipeIngredientSelect.value) {
-      lockRecipeIngredientSelection();
-    }
+    ensurePendingRecipeIngredient();
   });
   el.recipeIngredientAmount.addEventListener("input", () => {
-    if (!lockedRecipeIngredientId && el.recipeIngredientSelect.value) {
-      lockRecipeIngredientSelection();
-    }
-  });
-  el.recipeIngredientAmount.addEventListener("blur", () => {
-    el.recipeIngredientSelect.disabled = false;
+    ensurePendingRecipeIngredient();
   });
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
