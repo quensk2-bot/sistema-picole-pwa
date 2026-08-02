@@ -54,7 +54,6 @@ let deferredInstallPrompt = null;
 let backupDebounceTimer = null;
 let suppressBackupAutoMark = false;
 let lastLayoutWidth = window.innerWidth;
-let pendingRecipeIngredientId = "";
 let backupSession = {
   authenticated: false,
   expiresAt: null,
@@ -758,31 +757,15 @@ function resetIngredientForm() {
 function resetRecipeForm() {
   el.recipeForm.reset();
   el.recipeId.value = "";
-  pendingRecipeIngredientId = "";
   currentRecipeItems = [];
   renderCurrentRecipeItems();
+  refreshIngredientOptions();
 }
 
 function syncRecipeUnitFromSelected() {
   const ingredient = getIngredientById(el.recipeIngredientSelect.value);
   if (!ingredient) return;
   el.recipeIngredientUnit.value = ingredient.baseUnit;
-}
-
-function ensurePendingRecipeIngredient() {
-  if (pendingRecipeIngredientId) {
-    const exists = Array.from(el.recipeIngredientSelect.options).some((opt) => opt.value === pendingRecipeIngredientId);
-    if (exists) {
-      if (el.recipeIngredientSelect.value !== pendingRecipeIngredientId) {
-        el.recipeIngredientSelect.value = pendingRecipeIngredientId;
-      }
-      syncRecipeUnitFromSelected();
-      return;
-    }
-  }
-
-  pendingRecipeIngredientId = el.recipeIngredientSelect.value || "";
-  syncRecipeUnitFromSelected();
 }
 
 function resetSalesForm() {
@@ -835,7 +818,6 @@ function refreshIngredientOptions() {
 
   if (!state.ingredients.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Cadastre um ingrediente primeiro</option>";
-    pendingRecipeIngredientId = "";
     return;
   }
 
@@ -844,7 +826,6 @@ function refreshIngredientOptions() {
 
   if (!available.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Todos os ingredientes ja foram adicionados</option>";
-    pendingRecipeIngredientId = "";
     return;
   }
 
@@ -852,10 +833,8 @@ function refreshIngredientOptions() {
     .map((ing) => `<option value="${ing.id}">${ing.name} (${ing.baseUnit})</option>`)
     .join("");
 
-  const preferredId = pendingRecipeIngredientId || previous;
-  const keepSelected = available.some((ing) => ing.id === preferredId);
-  el.recipeIngredientSelect.value = keepSelected ? preferredId : available[0].id;
-  pendingRecipeIngredientId = el.recipeIngredientSelect.value;
+  const keepSelected = available.some((ing) => ing.id === previous);
+  el.recipeIngredientSelect.value = keepSelected ? previous : available[0].id;
 
   syncRecipeUnitFromSelected();
 }
@@ -2086,17 +2065,18 @@ async function handleIngredientSubmit(event) {
 }
 
 function handleRecipeAddIngredient() {
-  ensurePendingRecipeIngredient();
-  const ingredientId = pendingRecipeIngredientId || el.recipeIngredientSelect.value;
+  const select = document.querySelector("#recipe-ingredient-select");
+  const ingredientId = select ? String(select.value || "") : "";
   const amount = parseNumberInput(el.recipeIngredientAmount.value || 0);
   const unit = el.recipeIngredientUnit.value;
   const ingredient = getIngredientById(ingredientId);
 
+  if (!ingredientId) return showToast("Selecione um ingrediente.");
   if (!ingredient) return showToast("Selecione um ingrediente valido.");
   if (!areUnitsCompatible(ingredient.baseUnit, unit)) return showToast("Unidade informada nao combina com o ingrediente.");
   if (!Number.isFinite(amount) || amount <= 0) return showToast("Quantidade por picole precisa ser maior que zero.");
 
-  const already = currentRecipeItems.find((item) => item.ingredientId === ingredientId);
+  const already = currentRecipeItems.find((item) => String(item.ingredientId) === ingredientId);
   if (already) {
     return showToast("Ingrediente ja adicionado. Remova e adicione novamente, se precisar.");
   }
@@ -2550,6 +2530,7 @@ async function handleRecipesTableClick(event) {
     el.recipeName.value = recipe.name;
     currentRecipeItems = recipe.items.map((item) => ({ ...item }));
     renderCurrentRecipeItems();
+    refreshIngredientOptions();
     openView("receitas");
     return showToast("Receita carregada para edicao.");
   }
@@ -3256,17 +3237,7 @@ function bindEvents() {
 
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
   el.recipeIngredientSelect.addEventListener("change", () => {
-    pendingRecipeIngredientId = el.recipeIngredientSelect.value;
     syncRecipeUnitFromSelected();
-  });
-  el.recipeIngredientAmount.addEventListener("pointerdown", () => {
-    ensurePendingRecipeIngredient();
-  });
-  el.recipeIngredientAmount.addEventListener("focus", () => {
-    ensurePendingRecipeIngredient();
-  });
-  el.recipeIngredientAmount.addEventListener("input", () => {
-    ensurePendingRecipeIngredient();
   });
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
