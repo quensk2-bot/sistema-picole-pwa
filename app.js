@@ -4,6 +4,8 @@ const APP_VERSION = "v3.2.0";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_BACKUP_FILENAME = "backup_picole_drive.json";
 
 const initialState = {
   ingredients: [],
@@ -37,6 +39,8 @@ let currentRecipeItems = [];
 let promoPhotoUrl = "";
 let promoPhotoFile = null;
 let deferredInstallPrompt = null;
+let googleAccessToken = "";
+let googleTokenClient = null;
 
 const el = {
   views: document.querySelectorAll(".view"),
@@ -194,6 +198,12 @@ const el = {
   backupInfo: document.getElementById("backup-info"),
   exportBackup: document.getElementById("export-backup"),
   importBackup: document.getElementById("import-backup"),
+  googleClientId: document.getElementById("google-client-id"),
+  saveGoogleClientId: document.getElementById("save-google-client-id"),
+  googleSignin: document.getElementById("google-signin"),
+  driveUpload: document.getElementById("drive-upload"),
+  driveRestore: document.getElementById("drive-restore"),
+  driveStatus: document.getElementById("drive-status"),
 
   confirmModal: document.getElementById("confirm-modal"),
   confirmTitle: document.getElementById("confirm-title"),
@@ -407,13 +417,25 @@ function normalizeState(raw) {
 function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { lastSalePayment: "dinheiro" };
+    if (!raw) {
+      return {
+        lastSalePayment: "dinheiro",
+        googleClientId: "",
+        driveBackupFileId: ""
+      };
+    }
     const parsed = JSON.parse(raw);
     return {
-      lastSalePayment: parsed.lastSalePayment || "dinheiro"
+      lastSalePayment: parsed.lastSalePayment || "dinheiro",
+      googleClientId: parsed.googleClientId || "",
+      driveBackupFileId: parsed.driveBackupFileId || ""
     };
   } catch {
-    return { lastSalePayment: "dinheiro" };
+    return {
+      lastSalePayment: "dinheiro",
+      googleClientId: "",
+      driveBackupFileId: ""
+    };
   }
 }
 
@@ -2636,6 +2658,200 @@ function importBackup(event) {
   reader.readAsText(file);
 }
 
+function renderDriveStatus(text) {
+  if (!el.driveStatus) return;
+
+  const hasClientId = Boolean((settings.googleClientId || "").trim());
+  const tokenOk = Boolean(googleAccessToken);
+  const fileId = settings.driveBackupFileId || "-";
+  const custom = text ? `<br />Status: <strong>${text}</strong>` : "";
+
+  if (el.googleClientId && document.activeElement !== el.googleClientId) {
+    el.googleClientId.value = settings.googleClientId || "";
+  }
+
+  if (el.googleSignin) el.googleSignin.disabled = !hasClientId;
+  if (el.driveUpload) el.driveUpload.disabled = !hasClientId;
+  if (el.driveRestore) el.driveRestore.disabled = !hasClientId;
+
+  el.driveStatus.innerHTML = `
+    Client ID configurado: <strong>${hasClientId ? "sim" : "nao"}</strong><br />
+    Sessao Google ativa: <strong>${tokenOk ? "sim" : "nao"}</strong><br />
+    Backup Drive ID: <strong>${fileId}</strong>
+    ${custom}
+  `;
+}
+
+function saveGoogleClientId() {
+  if (!el.googleClientId) return;
+
+  settings.googleClientId = (el.googleClientId.value || "").trim();
+  googleAccessToken = "";
+  googleTokenClient = null;
+  saveSettings();
+  initGoogleTokenClient();
+  renderDriveStatus(settings.googleClientId ? "Client ID salvo." : "Client ID removido.");
+  showToast(settings.googleClientId ? "Client ID salvo." : "Client ID removido.");
+}
+
+function initGoogleTokenClient() {
+  const clientId = (settings.googleClientId || "").trim();
+  if (!clientId) return false;
+  if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) return false;
+
+  try {
+    googleTokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: DRIVE_SCOPE,
+      callback: () => {}
+    });
+    return true;
+  } catch {
+    googleTokenClient = null;
+    return false;
+  }
+}
+
+function ensureGoogleToken(interactive = true) {
+  return new Promise((resolve, reject) => {
+    if (!settings.googleClientId) {
+      reject(new Error("Configure o Client ID primeiro."));
+      return;
+    }
+    if (!googleTokenClient && !initGoogleTokenClient()) {
+      reject(new Error("SDK do Google nao carregou. Recarregue a pagina."));
+      return;
+    }
+
+    googleTokenClient.callback = (resp) => {
+      if (!resp || resp.error) {
+        reject(new Error(resp?.error || "Falha na autenticacao Google."));
+        return;
+      }
+      googleAccessToken = resp.access_token || "";
+      resolve(googleAccessToken);
+    };
+
+    try {
+      googleTokenClient.requestAccessToken({ prompt: interactive ? "consent" : "" });
+    } catch {
+      reject(new Error("Nao foi possivel abrir autenticacao Google."));
+    }
+  });
+}
+
+async function driveFindBackupFileId(token) {
+  const query = encodeURIComponent(`name='${DRIVE_BACKUP_FILENAME}' and trashed=false`);
+  const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&pageSize=10`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) {
+    throw new Error("Nao foi possivel listar arquivos no Drive.");
+  }
+  const data = await res.json();
+  return Array.isArray(data.files) && data.files[0] ? data.files[0].id : "";
+}
+
+function buildDriveMultipartBody(metadata, jsonPayload, boundary) {
+  return [
+    `--${boundary}`,
+    "Content-Type: application/json; charset=UTF-8",
+    "",
+    JSON.stringify(metadata),
+    `--${boundary}`,
+    "Content-Type: application/json",
+    "",
+    jsonPayload,
+    `--${boundary}--`
+  ].join("\r\n");
+}
+
+async function driveUploadBackup() {
+  try {
+    renderDriveStatus("Autenticando no Google...");
+    const token = await ensureGoogleToken(true);
+    const payload = JSON.stringify(state, null, 2);
+    let fileId = settings.driveBackupFileId || "";
+    if (!fileId) fileId = await driveFindBackupFileId(token);
+
+    const boundary = `batch_${Date.now()}`;
+    const metadata = { name: DRIVE_BACKUP_FILENAME, mimeType: "application/json" };
+    const body = buildDriveMultipartBody(metadata, payload, boundary);
+    const isUpdate = Boolean(fileId);
+    const endpoint = isUpdate
+      ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart&fields=id,name,modifiedTime,size`
+      : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size";
+
+    const res = await fetch(endpoint, {
+      method: isUpdate ? "PATCH" : "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`
+      },
+      body
+    });
+
+    if (!res.ok) {
+      throw new Error("Falha ao enviar backup para o Drive.");
+    }
+
+    const saved = await res.json();
+    settings.driveBackupFileId = saved.id || fileId || "";
+    saveSettings();
+    renderDriveStatus("Backup enviado para o Drive.");
+    showToast("Backup enviado para o Drive.");
+  } catch (err) {
+    renderDriveStatus("Erro ao enviar backup.");
+    showToast(err instanceof Error ? err.message : "Falha ao enviar backup.");
+  }
+}
+
+async function driveRestoreBackup() {
+  const ok = await confirmAction("Deseja substituir os dados atuais pelo backup do Drive?", "Restaurar do Drive");
+  if (!ok) return;
+
+  try {
+    renderDriveStatus("Buscando backup no Drive...");
+    const token = await ensureGoogleToken(true);
+    let fileId = settings.driveBackupFileId || "";
+    if (!fileId) fileId = await driveFindBackupFileId(token);
+    if (!fileId) {
+      throw new Error("Nenhum backup do Drive foi encontrado.");
+    }
+
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) {
+      throw new Error("Falha ao baixar backup do Drive.");
+    }
+
+    const parsed = await res.json();
+    state = normalizeState(parsed);
+    settings.driveBackupFileId = fileId;
+    saveSettings();
+    saveState();
+    renderAll();
+    renderDriveStatus("Backup restaurado do Drive.");
+    showToast("Backup restaurado do Drive.");
+  } catch (err) {
+    renderDriveStatus("Erro ao restaurar backup.");
+    showToast(err instanceof Error ? err.message : "Falha ao restaurar backup.");
+  }
+}
+
+async function googleDriveSignIn() {
+  try {
+    await ensureGoogleToken(true);
+    renderDriveStatus("Google conectado.");
+    showToast("Google conectado.");
+  } catch (err) {
+    renderDriveStatus("Falha na conexao Google.");
+    showToast(err instanceof Error ? err.message : "Falha na conexao Google.");
+  }
+}
+
 function renderAll() {
   refreshIngredientOptions();
   refreshProductionRecipesOptions();
@@ -2659,6 +2875,7 @@ function renderAll() {
   renderProductionPreview();
   renderPromoPreview();
   renderBackupInfo();
+  renderDriveStatus();
   computeSaleTotals();
 }
 
@@ -2814,6 +3031,10 @@ function bindEvents() {
 
   el.exportBackup.addEventListener("click", exportBackup);
   el.importBackup.addEventListener("change", importBackup);
+  el.saveGoogleClientId.addEventListener("click", saveGoogleClientId);
+  el.googleSignin.addEventListener("click", googleDriveSignIn);
+  el.driveUpload.addEventListener("click", driveUploadBackup);
+  el.driveRestore.addEventListener("click", driveRestoreBackup);
 
   window.addEventListener("resize", () => renderAll());
 
@@ -2847,6 +3068,7 @@ function init() {
   resetLossForm();
 
   bindEvents();
+  initGoogleTokenClient();
   renderAll();
 
   registerServiceWorker();

@@ -662,6 +662,23 @@
         </div>
       </article>
       <article class="card">
+        <h3>Backup no Google Drive (Etapa 1)</h3>
+        <p class="muted">Informe o Client ID OAuth Web do Google Cloud para ativar a integracao.</p>
+        <div class="form">
+          <label>
+            Google Client ID
+            <input id="google-client-id" placeholder="Cole aqui o Client ID do OAuth Web" autocomplete="off" />
+          </label>
+        </div>
+        <div class="actions">
+          <button id="save-google-client-id" type="button">Salvar Client ID</button>
+          <button id="google-signin" type="button" class="ghost">Entrar com Google</button>
+          <button id="drive-upload" type="button">Enviar backup para Drive</button>
+          <button id="drive-restore" type="button" class="ghost">Restaurar backup do Drive</button>
+        </div>
+        <div id="drive-status" class="card-lite"></div>
+      </article>
+      <article class="card">
         <p>Para instalar, abra o menu do navegador e toque em "Adicionar a tela inicial".</p>
       </article>
     </section>
@@ -727,6 +744,7 @@
     </div>
   </div>
 
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="app.js"></script>
 </body>
 </html>
