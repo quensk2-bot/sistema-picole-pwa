@@ -699,19 +699,22 @@ function isMobileCards() {
   return window.innerWidth < 640;
 }
 
+function isMobileCardsByWidth(width) {
+  return width < 640;
+}
+
 function handleWindowResize() {
   const currentWidth = window.innerWidth;
-  const widthDelta = Math.abs(currentWidth - lastLayoutWidth);
-  const activeTag = document.activeElement ? document.activeElement.tagName : "";
-  const editingField = ["INPUT", "TEXTAREA", "SELECT"].includes(activeTag);
+  const previousIsMobile = isMobileCardsByWidth(lastLayoutWidth);
+  const currentIsMobile = isMobileCardsByWidth(currentWidth);
 
-  // Em mobile, abrir teclado pode disparar resize com pequena variacao.
-  // Ignora esse caso para nao resetar campos enquanto a pessoa digita.
-  if (editingField && widthDelta <= 60) {
+  // Re-render em resize apenas quando cruza o breakpoint de layout.
+  // Isso evita reset de formulario em mobile ao abrir teclado.
+  if (previousIsMobile === currentIsMobile) {
+    lastLayoutWidth = currentWidth;
     return;
   }
 
-  if (widthDelta === 0) return;
   lastLayoutWidth = currentWidth;
   renderAll();
 }
@@ -756,6 +759,7 @@ function resetRecipeForm() {
   el.recipeForm.reset();
   el.recipeId.value = "";
   lockedRecipeIngredientId = "";
+  el.recipeIngredientSelect.disabled = false;
   currentRecipeItems = [];
   renderCurrentRecipeItems();
 }
@@ -764,6 +768,16 @@ function syncRecipeUnitFromSelected() {
   const ingredient = getIngredientById(el.recipeIngredientSelect.value);
   if (!ingredient) return;
   el.recipeIngredientUnit.value = ingredient.baseUnit;
+}
+
+function lockRecipeIngredientSelection() {
+  lockedRecipeIngredientId = el.recipeIngredientSelect.value;
+  el.recipeIngredientSelect.disabled = true;
+}
+
+function unlockRecipeIngredientSelection() {
+  lockedRecipeIngredientId = "";
+  el.recipeIngredientSelect.disabled = false;
 }
 
 function resetSalesForm() {
@@ -816,6 +830,7 @@ function refreshIngredientOptions() {
 
   if (!state.ingredients.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Cadastre um ingrediente primeiro</option>";
+    unlockRecipeIngredientSelection();
     return;
   }
 
@@ -824,6 +839,7 @@ function refreshIngredientOptions() {
 
   if (!available.length) {
     el.recipeIngredientSelect.innerHTML = "<option value=''>Todos os ingredientes ja foram adicionados</option>";
+    unlockRecipeIngredientSelection();
     return;
   }
 
@@ -835,7 +851,7 @@ function refreshIngredientOptions() {
   const keepSelected = available.some((ing) => ing.id === preferredId);
   el.recipeIngredientSelect.value = keepSelected ? preferredId : available[0].id;
   if (!keepSelected) {
-    lockedRecipeIngredientId = "";
+    unlockRecipeIngredientSelection();
   }
 
   syncRecipeUnitFromSelected();
@@ -2085,7 +2101,7 @@ function handleRecipeAddIngredient() {
   currentRecipeItems.push({ ingredientId, qtyBase });
 
   el.recipeIngredientAmount.value = "";
-  lockedRecipeIngredientId = "";
+  unlockRecipeIngredientSelection();
   refreshIngredientOptions();
   renderCurrentRecipeItems();
 }
@@ -3237,18 +3253,23 @@ function bindEvents() {
 
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
   el.recipeIngredientSelect.addEventListener("change", () => {
-    lockedRecipeIngredientId = el.recipeIngredientSelect.value;
+    if (!el.recipeIngredientSelect.disabled) {
+      lockedRecipeIngredientId = el.recipeIngredientSelect.value;
+    }
     syncRecipeUnitFromSelected();
   });
   el.recipeIngredientAmount.addEventListener("focus", () => {
-    if (!lockedRecipeIngredientId) {
-      lockedRecipeIngredientId = el.recipeIngredientSelect.value;
+    if (el.recipeIngredientSelect.value) {
+      lockRecipeIngredientSelection();
     }
   });
   el.recipeIngredientAmount.addEventListener("input", () => {
-    if (!lockedRecipeIngredientId) {
-      lockedRecipeIngredientId = el.recipeIngredientSelect.value;
+    if (!lockedRecipeIngredientId && el.recipeIngredientSelect.value) {
+      lockRecipeIngredientSelection();
     }
+  });
+  el.recipeIngredientAmount.addEventListener("blur", () => {
+    el.recipeIngredientSelect.disabled = false;
   });
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
