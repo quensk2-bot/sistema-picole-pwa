@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Sistema de Picole</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div>
+        <h1>Sistema de Picole</h1>
+        <p>Controle simples de producao e vendas</p>
+      </div>
+      <div class="topbar-actions">
+        <button id="install-app" class="ghost-top" type="button" hidden>Instalar aplicativo</button>
+        <button id="update-app" class="ghost-top" type="button" hidden>Atualizar agora</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app">
+    <section id="view-painel" class="view active">
+      <h2>Painel Inicial</h2>
+      <article class="card">
+        <h3>Acoes rapidas</h3>
+        <div class="quick-actions">
+          <button type="button" class="quick" data-quick-target="producao" data-focus="#production-recipe">Nova producao</button>
+          <button type="button" class="quick" data-quick-target="vendas" data-focus="#sale-product">Nova venda</button>
+          <button type="button" class="quick" data-quick-target="ingredientes" data-focus="#ingredient-name">Comprar insumo</button>
+          <button type="button" class="quick" data-quick-target="financeiro" data-focus="#manual-type">Registrar despesa</button>
+          <button type="button" class="quick" data-quick-target="fiado" data-focus="#receivables-table-wrap">Ver fiados</button>
+          <button type="button" class="quick" data-quick-target="divulgacao" data-focus="#promo-product">Criar divulgacao</button>
+        </div>
+      </article>
+      <div class="cards" id="painel-cards"></div>
+      <div class="grid-two">
+        <article class="card">
+          <h3>Ingredientes com estoque baixo</h3>
+          <ul id="low-stock-list" class="list"></ul>
+        </article>
+        <article class="card">
+          <h3>Sabores com estoque baixo</h3>
+          <ul id="low-flavor-stock-list" class="list"></ul>
+        </article>
+      </div>
+      <div class="grid-two">
+        <article class="card">
+          <h3>Ultimas vendas</h3>
+          <ul id="recent-sales-list" class="list"></ul>
+        </article>
+        <article class="card">
+          <h3>Ultimas producoes</h3>
+          <ul id="recent-production-list" class="list"></ul>
+        </article>
+      </div>
+      <article class="card">
+        <h3>Contas a receber</h3>
+        <ul id="receivables-summary-list" class="list"></ul>
+      </article>
+      <article class="card">
+        <h3>Lembretes de contas a pagar</h3>
+        <ul id="payables-alerts-list" class="list"></ul>
+      </article>
+    </section>
+
+    <section id="view-ingredientes" class="view">
+      <h2>Cadastro de Ingredientes</h2>
+      <form id="ingredient-form" class="card form">
+        <input type="hidden" id="ingredient-id" />
+        <label>
+          Nome do ingrediente
+          <input id="ingredient-name" required />
+        </label>
+        <label>
+          Unidade de controle
+          <select id="ingredient-base-unit" required>
+            <option value="g">gramas</option>
+            <option value="ml">mililitros</option>
+            <option value="un">unidades</option>
+          </select>
+        </label>
+        <label>
+          Quantidade minima
+          <input id="ingredient-min" inputmode="decimal" required />
+        </label>
+        <label>
+          Quantidade por embalagem
+          <input id="ingredient-pack-qty" inputmode="decimal" required />
+        </label>
+        <label>
+          Unidade da embalagem
+          <select id="ingredient-pack-unit" required>
+            <option value="g">gramas</option>
+            <option value="kg">quilos</option>
+            <option value="ml">mililitros</option>
+            <option value="l">litros</option>
+            <option value="un">unidades</option>
+          </select>
+        </label>
+        <label>
+          Quantidade comprada (embalagens)
+          <input id="ingredient-pack-count" inputmode="numeric" required />
+        </label>
+        <label>
+          Valor total pago (R$)
+          <input id="ingredient-total-paid" inputmode="decimal" required />
+        </label>
+        <label>
+          Forma de pagamento
+          <select id="ingredient-payment-method" required>
+            <option value="dinheiro">dinheiro</option>
+            <option value="pix">Pix</option>
+            <option value="cartao">cartao</option>
+            <option value="compra_fiada">compra fiada</option>
+          </select>
+        </label>
+        <label>
+          Fornecedor
+          <input id="ingredient-supplier" />
+        </label>
+        <label>
+          Data de vencimento (obrigatoria se compra fiada)
+          <input id="ingredient-due-date" type="date" />
+        </label>
+        <label>
+          Observacao
+          <input id="ingredient-note" />
+        </label>
+        <label>
+          Data da compra
+          <input id="ingredient-date" type="date" required />
+        </label>
+        <div class="actions">
+          <button type="submit">Salvar ingrediente</button>
+          <button type="button" id="ingredient-clear" class="ghost">Limpar formulario</button>
+          <button type="button" id="ingredient-cancel" class="ghost">Cancelar edicao</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Ingredientes cadastrados</h3>
+        <div id="ingredients-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-receitas" class="view">
+      <h2>Cadastro de Receitas</h2>
+      <form id="recipe-form" class="card form">
+        <input type="hidden" id="recipe-id" />
+        <label>
+          Nome da receita / sabor
+          <input id="recipe-name" required />
+        </label>
+
+        <div class="ingredient-row">
+          <label>
+            Ingrediente
+            <select id="recipe-ingredient-select"></select>
+          </label>
+          <label>
+            Quantidade por picole
+              <input id="recipe-ingredient-amount" inputmode="decimal" />
+          </label>
+          <label>
+            Unidade
+            <select id="recipe-ingredient-unit">
+              <option value="g">gramas</option>
+              <option value="kg">quilos</option>
+              <option value="ml">mililitros</option>
+              <option value="l">litros</option>
+              <option value="un">unidades</option>
+            </select>
+          </label>
+          <button type="button" id="add-ingredient-to-recipe">Adicionar</button>
+        </div>
+
+        <div class="subcard">
+          <h4>Ingredientes da receita</h4>
+          <ul id="recipe-items" class="list"></ul>
+        </div>
+
+        <div class="actions">
+          <button type="submit">Salvar receita</button>
+          <button type="button" id="recipe-clear" class="ghost">Limpar formulario</button>
+          <button type="button" id="recipe-cancel" class="ghost">Cancelar edicao</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Receitas cadastradas</h3>
+        <div id="recipes-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-producao" class="view">
+      <h2>Producao</h2>
+      <form id="production-form" class="card form">
+        <label>
+          Receita
+          <select id="production-recipe" required></select>
+        </label>
+        <label>
+          Quantidade de picoles
+          <input id="production-qty" inputmode="numeric" required />
+        </label>
+        <div class="card-lite" id="production-preview"></div>
+        <div class="actions">
+          <button type="submit">Confirmar producao</button>
+          <button type="button" id="production-clear" class="ghost">Limpar formulario</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Historico de producoes</h3>
+        <div id="productions-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-estoque" class="view">
+      <h2>Estoque de Picoles Prontos</h2>
+      <article class="card">
+        <h3>Estoque por sabor</h3>
+        <div id="products-stock-wrap" class="table-wrap"></div>
+      </article>
+
+      <form id="stock-adjustment-form" class="card form">
+        <h3>Ajuste manual de estoque</h3>
+        <label>
+          Item
+          <select id="adjust-item" required></select>
+        </label>
+        <label>
+          Tipo de ajuste
+          <select id="adjust-direction" required>
+            <option value="entrada">entrada</option>
+            <option value="saida">saida</option>
+          </select>
+        </label>
+        <label>
+          Quantidade
+          <input id="adjust-qty" inputmode="decimal" required />
+        </label>
+        <label>
+          Motivo
+          <select id="adjust-reason" required>
+            <option value="perda">perda</option>
+            <option value="derretimento">derretimento</option>
+            <option value="danificado">produto danificado</option>
+            <option value="contagem">contagem incorreta</option>
+            <option value="consumo">consumo proprio</option>
+            <option value="brinde">brinde</option>
+            <option value="correcao">correcao de lancamento</option>
+            <option value="outro">outro</option>
+          </select>
+        </label>
+        <label>
+          Observacao
+          <input id="adjust-note" />
+        </label>
+        <label>
+          Data
+          <input id="adjust-date" type="date" required />
+        </label>
+        <label class="check-row">
+          <input id="adjust-financial" type="checkbox" />
+          Refletir no financeiro
+        </label>
+        <div id="adjust-financial-fields" class="subcard" hidden>
+          <label>
+            Tipo financeiro
+            <select id="adjust-financial-type">
+              <option value="saida">saida</option>
+              <option value="entrada">entrada</option>
+            </select>
+          </label>
+          <label>
+            Categoria
+            <input id="adjust-financial-category" value="ajuste_estoque" />
+          </label>
+          <label>
+            Valor (R$)
+            <input id="adjust-financial-amount" inputmode="decimal" />
+          </label>
+          <label>
+            Forma pagamento
+            <select id="adjust-financial-payment">
+              <option value="dinheiro">dinheiro</option>
+              <option value="pix">Pix</option>
+              <option value="cartao">cartao</option>
+              <option value="nao_informado">nao informado</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Salvar ajuste</button>
+          <button type="button" id="adjust-clear" class="ghost">Limpar formulario</button>
+        </div>
+      </form>
+
+      <form id="loss-form" class="card form">
+        <h3>Registrar perda de picoles</h3>
+        <label>
+          Sabor
+          <select id="loss-product" required></select>
+        </label>
+        <label>
+          Quantidade perdida
+          <input id="loss-qty" inputmode="numeric" required />
+        </label>
+        <label>
+          Motivo
+          <input id="loss-reason" required />
+        </label>
+        <label>
+          Data
+          <input id="loss-date" type="date" required />
+        </label>
+        <div class="actions">
+          <button type="submit">Registrar perda</button>
+          <button type="button" id="loss-clear" class="ghost">Limpar formulario</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Historico de ajustes e perdas</h3>
+        <div id="adjustments-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-vendas" class="view">
+      <h2>Vendas</h2>
+      <form id="sales-form" class="card form">
+        <label>
+          Sabor
+          <select id="sale-product" required></select>
+        </label>
+        <label>
+          Quantidade
+          <input id="sale-qty" inputmode="numeric" required />
+        </label>
+        <label>
+          Preco unitario (R$)
+          <input id="sale-unit-price" inputmode="decimal" required />
+        </label>
+        <label>
+          Desconto (R$)
+          <input id="sale-discount" inputmode="decimal" value="0" />
+        </label>
+        <label>
+          Valor total
+          <input id="sale-subtotal" type="text" readonly />
+        </label>
+        <label>
+          Valor final
+          <input id="sale-final" type="text" readonly />
+        </label>
+        <label>
+          Forma de pagamento
+          <select id="sale-payment" required>
+            <option value="dinheiro">dinheiro</option>
+            <option value="pix">Pix</option>
+            <option value="cartao">cartao</option>
+            <option value="fiado">fiado</option>
+          </select>
+        </label>
+        <label>
+          Cliente (obrigatorio se fiado)
+          <input id="sale-customer" />
+        </label>
+        <label>
+          Observacao
+          <input id="sale-note" />
+        </label>
+        <label>
+          Data e horario
+          <input id="sale-date" type="datetime-local" required />
+        </label>
+        <div class="actions">
+          <button type="submit">Registrar venda</button>
+          <button type="button" id="sale-clear" class="ghost">Limpar formulario</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Filtros de vendas</h3>
+        <div class="filters-grid">
+          <label>
+            Periodo
+            <select id="sales-filter-period">
+              <option value="all">todos</option>
+              <option value="today">hoje</option>
+              <option value="7days">ultimos 7 dias</option>
+              <option value="month">mes atual</option>
+              <option value="custom">personalizado</option>
+            </select>
+          </label>
+          <label>
+            Inicio
+            <input id="sales-filter-start" type="date" />
+          </label>
+          <label>
+            Fim
+            <input id="sales-filter-end" type="date" />
+          </label>
+          <label>
+            Sabor
+            <select id="sales-filter-flavor"></select>
+          </label>
+          <label>
+            Pagamento
+            <select id="sales-filter-payment">
+              <option value="all">todos</option>
+              <option value="dinheiro">dinheiro</option>
+              <option value="pix">Pix</option>
+              <option value="cartao">cartao</option>
+              <option value="fiado">fiado</option>
+            </select>
+          </label>
+          <label>
+            Cliente
+            <input id="sales-filter-customer" />
+          </label>
+        </div>
+      </article>
+
+      <article class="card">
+        <h3>Historico de vendas</h3>
+        <div id="sales-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-fiado" class="view">
+      <h2>Contas a Receber (Fiado)</h2>
+      <article class="card">
+        <div id="receivables-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-financeiro" class="view">
+      <h2>Financeiro</h2>
+      <div class="cards" id="financial-cards"></div>
+
+      <form id="manual-entry-form" class="card form">
+        <h3>Lancamento manual</h3>
+        <label>
+          Tipo
+          <select id="manual-type" required>
+            <option value="entrada">entrada</option>
+            <option value="saida">saida</option>
+          </select>
+        </label>
+        <label>
+          Categoria
+          <select id="manual-category" required>
+            <option value="outras_entradas">outras entradas</option>
+            <option value="embalagens">embalagens</option>
+            <option value="palitos">palitos</option>
+            <option value="energia">energia</option>
+            <option value="aluguel">aluguel</option>
+            <option value="transporte">transporte</option>
+            <option value="gas">gas</option>
+            <option value="internet">internet</option>
+            <option value="manutencao">manutencao</option>
+            <option value="divulgacao">divulgacao</option>
+            <option value="outras_despesas">outras despesas</option>
+          </select>
+        </label>
+        <label>
+          Descricao
+          <input id="manual-description" required />
+        </label>
+        <label>
+          Valor (R$)
+          <input id="manual-amount" inputmode="decimal" required />
+        </label>
+        <label>
+          Forma de pagamento
+          <select id="manual-payment">
+            <option value="dinheiro">dinheiro</option>
+            <option value="pix">Pix</option>
+            <option value="cartao">cartao</option>
+            <option value="nao_informado">nao informado</option>
+          </select>
+        </label>
+        <label>
+          Data
+          <input id="manual-date" type="date" required />
+        </label>
+        <label>
+          Observacao
+          <input id="manual-note" />
+        </label>
+        <label class="check-row">
+          <input id="manual-pay-later" type="checkbox" />
+          Pagar depois (criar conta a pagar)
+        </label>
+        <div id="manual-pay-later-fields" class="subcard" hidden>
+          <label>
+            Fornecedor / beneficiario
+            <input id="manual-supplier" />
+          </label>
+          <label>
+            Data de vencimento
+            <input id="manual-due-date" type="date" />
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit">Salvar lancamento</button>
+          <button type="button" id="manual-clear" class="ghost">Limpar formulario</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Filtros e resumo</h3>
+        <div class="filters-grid">
+          <label>
+            Periodo
+            <select id="financial-filter-period">
+              <option value="all">todos</option>
+              <option value="today">hoje</option>
+              <option value="7days">ultimos 7 dias</option>
+              <option value="month">mes atual</option>
+              <option value="custom">personalizado</option>
+            </select>
+          </label>
+          <label>
+            Inicio
+            <input id="financial-filter-start" type="date" />
+          </label>
+          <label>
+            Fim
+            <input id="financial-filter-end" type="date" />
+          </label>
+        </div>
+        <div id="financial-resume" class="resume-grid"></div>
+      </article>
+
+      <article class="card">
+        <h3>Movimentacoes financeiras</h3>
+        <div id="financial-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-contas-pagar" class="view">
+      <h2>Contas a Pagar</h2>
+      <div class="cards" id="payables-cards"></div>
+
+      <article class="card">
+        <h3>Filtros</h3>
+        <div class="filters-grid">
+          <label>
+            Situacao
+            <select id="payables-filter-status">
+              <option value="all">todas</option>
+              <option value="pendente">pendentes</option>
+              <option value="vencendo_hoje">vencendo hoje</option>
+              <option value="proximas">proximas do vencimento</option>
+              <option value="atrasada">atrasadas</option>
+              <option value="paga">pagas</option>
+              <option value="cancelada">canceladas</option>
+            </select>
+          </label>
+          <label>
+            Fornecedor
+            <input id="payables-filter-supplier" />
+          </label>
+          <label>
+            Vencimento inicio
+            <input id="payables-filter-start" type="date" />
+          </label>
+          <label>
+            Vencimento fim
+            <input id="payables-filter-end" type="date" />
+          </label>
+        </div>
+      </article>
+
+      <article class="card">
+        <h3>Lista de contas</h3>
+        <div id="payables-table-wrap" class="table-wrap"></div>
+      </article>
+    </section>
+
+    <section id="view-divulgacao" class="view">
+      <h2>Divulgacao</h2>
+      <form id="promo-form" class="card form">
+        <label>
+          Sabor
+          <select id="promo-product" required></select>
+        </label>
+        <label>
+          Preco para divulgacao (R$)
+          <input id="promo-price" inputmode="decimal" required />
+        </label>
+        <label>
+          Quantidade disponivel (opcional)
+          <input id="promo-available" inputmode="numeric" />
+        </label>
+        <label>
+          Modelo de mensagem
+          <select id="promo-template">
+            <option value="producao">Producao do dia</option>
+            <option value="novo">Novo sabor</option>
+            <option value="ultimas">Ultimas unidades</option>
+            <option value="encomendas">Encomendas abertas</option>
+            <option value="promocao">Promocao</option>
+          </select>
+        </label>
+        <label>
+          Mensagem
+          <textarea id="promo-message" rows="7"></textarea>
+        </label>
+        <label>
+          Foto da galeria / camera
+          <input id="promo-photo" type="file" accept="image/*" capture="environment" />
+        </label>
+        <div class="actions">
+          <button type="button" id="promo-generate">Gerar mensagem</button>
+          <button type="button" id="promo-copy" class="ghost">Copiar texto</button>
+          <button type="button" id="promo-share">Compartilhar</button>
+          <button type="button" id="promo-whatsapp" class="ghost">Abrir WhatsApp</button>
+        </div>
+      </form>
+
+      <article class="card">
+        <h3>Previa da divulgacao</h3>
+        <div id="promo-preview" class="promo-preview"></div>
+      </article>
+      <article class="card">
+        <p>Se a foto nao for enviada no compartilhamento, anexe manualmente no WhatsApp ou rede social.</p>
+      </article>
+    </section>
+
+    <section id="view-dados" class="view">
+      <h2>Dados locais</h2>
+      <article class="card">
+        <p><strong>Importante:</strong> os dados ficam salvos neste aparelho e neste navegador.</p>
+        <ul class="list">
+          <li>Limpar os dados do navegador pode apagar o sistema.</li>
+          <li>Se trocar de celular, exporte e depois importe o backup.</li>
+          <li>Recomenda-se exportar backup regularmente.</li>
+        </ul>
+        <div id="backup-info" class="card-lite"></div>
+        <div class="actions">
+          <button id="export-backup" type="button">Exportar backup JSON</button>
+          <label for="import-backup" class="button-like">Importar backup JSON</label>
+          <input id="import-backup" type="file" accept="application/json" hidden />
+        </div>
+      </article>
+      <article class="card">
+        <p>Para instalar, abra o menu do navegador e toque em "Adicionar a tela inicial".</p>
+      </article>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="tab active" data-view="painel">Painel</button>
+    <button class="tab" data-view="ingredientes">Ingredientes</button>
+    <button class="tab" data-view="receitas">Receitas</button>
+    <button class="tab" data-view="producao">Producao</button>
+    <button class="tab" data-view="estoque">Estoque</button>
+    <button class="tab" data-view="vendas">Vendas</button>
+    <button class="tab" data-view="fiado">Fiado</button>
+    <button class="tab" data-view="financeiro">Financeiro</button>
+    <button class="tab" data-view="contas-pagar">Contas a Pagar</button>
+    <button class="tab" data-view="divulgacao">Divulgacao</button>
+    <button class="tab" data-view="dados">Dados</button>
+  </nav>
+
+  <div id="toast" class="toast"></div>
+
+  <div id="confirm-modal" class="modal" hidden>
+    <div class="modal-box">
+      <h3 id="confirm-title">Confirmar acao</h3>
+      <p id="confirm-message"></p>
+      <div class="actions">
+        <button id="confirm-ok" type="button">Confirmar</button>
+        <button id="confirm-cancel" type="button" class="ghost">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="payable-payment-modal" class="modal" hidden>
+    <div class="modal-box">
+      <h3>Pagar conta</h3>
+      <form id="payable-payment-form" class="form">
+        <input id="payable-payment-id" type="hidden" />
+        <label>
+          Valor pago (R$)
+          <input id="payable-payment-amount" inputmode="decimal" required />
+        </label>
+        <label>
+          Data do pagamento
+          <input id="payable-payment-date" type="date" required />
+        </label>
+        <label>
+          Forma de pagamento
+          <select id="payable-payment-method" required>
+            <option value="dinheiro">dinheiro</option>
+            <option value="pix">Pix</option>
+            <option value="cartao">cartao</option>
+          </select>
+        </label>
+        <label>
+          Observacao
+          <input id="payable-payment-note" />
+        </label>
+        <div class="actions">
+          <button type="submit">Confirmar pagamento</button>
+          <button type="button" id="payable-payment-cancel" class="ghost">Cancelar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

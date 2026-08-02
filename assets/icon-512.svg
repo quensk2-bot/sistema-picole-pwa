@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Icone Sistema de Picole">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="100" fill="url(#g)"/>
+  <path d="M256 112c64 0 116 52 116 116 0 38-19 72-48 94l-48 112a22 22 0 0 1-40 0l-48-112c-29-22-48-56-48-94 0-64 52-116 116-116z" fill="#fff"/>
+  <circle cx="206" cy="218" r="16" fill="#0ea5e9"/>
+  <circle cx="256" cy="194" r="16" fill="#0ea5e9"/>
+  <circle cx="304" cy="224" r="16" fill="#0ea5e9"/>
+</svg>
