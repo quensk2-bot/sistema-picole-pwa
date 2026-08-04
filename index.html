@@ -452,6 +452,31 @@
 
     <section id="view-financeiro" class="view">
       <h2>Financeiro</h2>
+
+      <article class="card form">
+        <h3>Carteiras financeiras</h3>
+        <p id="financial-cycle-info" class="muted"></p>
+        <label>
+          Nome da carteira atual
+          <input id="financial-current-cycle-name" maxlength="60" placeholder="Ex.: Erro de teste" />
+        </label>
+        <div class="actions">
+          <button type="button" id="financial-save-cycle-name" class="ghost">Salvar nome</button>
+        </div>
+        <label>
+          Nome da nova carteira
+          <input id="financial-new-cycle-name" maxlength="60" placeholder="Ex.: Carteira 2026" />
+        </label>
+        <div class="actions">
+          <button type="button" id="financial-new-cycle">Encerrar atual e iniciar nova carteira</button>
+        </div>
+        <label>
+          Relatório da carteira
+          <select id="financial-cycle-report"></select>
+        </label>
+        <p id="financial-report-info" class="muted"></p>
+      </article>
+
       <div class="cards" id="financial-cards"></div>
 
       <form id="manual-entry-form" class="card form">

@@ -1,6 +1,6 @@
 const STORAGE_KEY = "picole_app_v1";
 const SETTINGS_KEY = "picole_app_settings_v1";
-const APP_VERSION = "v3.3.3";
+const APP_VERSION = "v3.4.0";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
@@ -19,6 +19,8 @@ const initialState = {
   payables: [],
   stockAdjustments: [],
   losses: [],
+  financialCycles: [],
+  currentFinancialCycleId: null,
   backupInfo: {
     lastExportAt: null,
     recordsCount: 0,
@@ -182,6 +184,13 @@ const el = {
   financialFilterEnd: document.getElementById("financial-filter-end"),
   financialResume: document.getElementById("financial-resume"),
   financialTableWrap: document.getElementById("financial-table-wrap"),
+  financialCycleInfo: document.getElementById("financial-cycle-info"),
+  financialCurrentCycleName: document.getElementById("financial-current-cycle-name"),
+  financialSaveCycleName: document.getElementById("financial-save-cycle-name"),
+  financialNewCycleName: document.getElementById("financial-new-cycle-name"),
+  financialNewCycle: document.getElementById("financial-new-cycle"),
+  financialCycleReport: document.getElementById("financial-cycle-report"),
+  financialReportInfo: document.getElementById("financial-report-info"),
 
   payablesCards: document.getElementById("payables-cards"),
   payablesFilterStatus: document.getElementById("payables-filter-status"),
@@ -241,6 +250,11 @@ function uid() {
 
 function money(value) {
   return roundMoney(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function escapeHtml(value) {
+  const chars = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#039;" };
+  return String(value ?? "").replace(/[&<>"']/g, (char) => chars[char]);
 }
 
 function roundMoney(value) {
@@ -560,6 +574,55 @@ function normalizeState(raw) {
     date: l.date || new Date().toISOString(),
     estimatedCost: Number(l.estimatedCost || 0)
   }));
+
+  const storedCycles = Array.isArray(data.financialCycles) ? data.financialCycles : [];
+  normalized.financialCycles = storedCycles
+    .filter((cycle) => cycle && Number.isFinite(new Date(cycle.startedAt).getTime()))
+    .map((cycle, index) => ({
+      id: String(cycle.id || `carteira_${index}_${new Date(cycle.startedAt).getTime()}`),
+      name: String(cycle.name || `Carteira ${index + 1}`).trim().slice(0, 60) || `Carteira ${index + 1}`,
+      startedAt: new Date(cycle.startedAt).toISOString(),
+      endedAt: cycle.endedAt && Number.isFinite(new Date(cycle.endedAt).getTime())
+        ? new Date(cycle.endedAt).toISOString()
+        : null
+    }))
+    .sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
+
+  if (!normalized.financialCycles.length) {
+    const allDates = [
+      ...normalized.financialEntries.map((entry) => entry.date),
+      ...normalized.sales.map((sale) => sale.date),
+      ...normalized.losses.map((loss) => loss.date)
+    ].map((date) => new Date(date).getTime()).filter(Number.isFinite);
+    const firstDate = allDates.length ? new Date(Math.min(...allDates)).toISOString() : new Date().toISOString();
+    const legacyCutoff = data.financialCycleStartedAt
+      && Number.isFinite(new Date(data.financialCycleStartedAt).getTime())
+      ? new Date(data.financialCycleStartedAt).toISOString()
+      : null;
+
+    if (legacyCutoff && new Date(firstDate).getTime() < new Date(legacyCutoff).getTime()) {
+      normalized.financialCycles.push({
+        id: `carteira_anterior_${new Date(legacyCutoff).getTime()}`,
+        name: "Histórico anterior",
+        startedAt: firstDate,
+        endedAt: legacyCutoff
+      });
+    }
+
+    normalized.financialCycles.push({
+      id: `carteira_inicial_${new Date(legacyCutoff || firstDate).getTime()}`,
+      name: legacyCutoff ? "Carteira atual" : "Carteira inicial",
+      startedAt: legacyCutoff || firstDate,
+      endedAt: null
+    });
+  }
+
+  const requestedCurrent = String(data.currentFinancialCycleId || "");
+  const requestedCycle = normalized.financialCycles.find((cycle) => cycle.id === requestedCurrent && !cycle.endedAt);
+  const lastOpenCycle = [...normalized.financialCycles].reverse().find((cycle) => !cycle.endedAt);
+  const currentCycle = requestedCycle || lastOpenCycle || normalized.financialCycles[normalized.financialCycles.length - 1];
+  currentCycle.endedAt = null;
+  normalized.currentFinancialCycleId = currentCycle.id;
 
   normalized.backupInfo = {
     lastExportAt: normalized.backupInfo.lastExportAt || null,
@@ -1833,11 +1896,109 @@ function aggregateBy(items, keyGetter, valueGetter) {
   return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }
 
+function getFinancialCycle(cycleId) {
+  return state.financialCycles.find((cycle) => cycle.id === cycleId) || null;
+}
+
+function getCurrentFinancialCycle() {
+  return getFinancialCycle(state.currentFinancialCycleId)
+    || [...state.financialCycles].reverse().find((cycle) => !cycle.endedAt)
+    || null;
+}
+
+function isInFinancialCycle(date, cycleId) {
+  if (cycleId === "all") return true;
+  const cycle = getFinancialCycle(cycleId);
+  if (!cycle) return false;
+  const itemTime = new Date(date).getTime();
+  const startTime = new Date(cycle.startedAt).getTime();
+  const endTime = cycle.endedAt ? new Date(cycle.endedAt).getTime() : Infinity;
+  return Number.isFinite(itemTime) && itemTime >= startTime && itemTime < endTime;
+}
+
+function selectedFinancialReportId() {
+  const selected = el.financialCycleReport.value;
+  if (selected === "all" || getFinancialCycle(selected)) return selected;
+  return state.currentFinancialCycleId;
+}
+
+function renderFinancialCycleControls() {
+  const current = getCurrentFinancialCycle();
+  if (!current) return;
+  const previousReport = el.financialCycleReport.dataset.nextReport
+    || el.financialCycleReport.value
+    || state.currentFinancialCycleId;
+  delete el.financialCycleReport.dataset.nextReport;
+
+  el.financialCycleInfo.innerHTML = `Carteira atual: <strong>${escapeHtml(current.name)}</strong><br />Iniciada em: <strong>${dateBR(current.startedAt)}</strong>. Ao criar outra carteira, esta ficará disponível nos relatórios.`;
+  if (document.activeElement !== el.financialCurrentCycleName) {
+    el.financialCurrentCycleName.value = current.name;
+  }
+
+  const options = [...state.financialCycles]
+    .reverse()
+    .map((cycle) => `<option value="${escapeHtml(cycle.id)}">${escapeHtml(cycle.name)}${cycle.id === state.currentFinancialCycleId ? " (atual)" : ""}</option>`)
+    .join("");
+  el.financialCycleReport.innerHTML = `${options}<option value="all">Histórico completo</option>`;
+  el.financialCycleReport.value = previousReport === "all" || getFinancialCycle(previousReport)
+    ? previousReport
+    : state.currentFinancialCycleId;
+}
+
+function saveCurrentFinancialCycleName() {
+  const current = getCurrentFinancialCycle();
+  const name = el.financialCurrentCycleName.value.trim();
+  if (!current) return showToast("Carteira atual não encontrada.");
+  if (!name) return showToast("Informe um nome para a carteira atual.");
+
+  current.name = name.slice(0, 60);
+  saveState();
+  renderAll();
+  showToast("Nome da carteira salvo.");
+}
+
+async function startNewFinancialCycle() {
+  const current = getCurrentFinancialCycle();
+  const name = el.financialNewCycleName.value.trim();
+  if (!current) return showToast("Carteira atual não encontrada.");
+  if (!name) return showToast("Informe o nome da nova carteira.");
+
+  const ok = await confirmAction(
+    `A carteira ${current.name} será encerrada e preservada nos relatórios. A nova carteira ${name} começará com os totais do ciclo em zero.`,
+    "Criar nova carteira"
+  );
+  if (!ok) return;
+
+  const startedAt = new Date().toISOString();
+  current.endedAt = startedAt;
+  const newCycle = {
+    id: uid(),
+    name: name.slice(0, 60),
+    startedAt,
+    endedAt: null
+  };
+  state.financialCycles.push(newCycle);
+  state.currentFinancialCycleId = newCycle.id;
+  el.financialNewCycleName.value = "";
+  el.financialCycleReport.dataset.nextReport = newCycle.id;
+  saveState();
+  renderAll();
+  showToast(`Carteira ${newCycle.name} iniciada.`);
+}
+
 function renderFinancialSection() {
-  const activeEntries = activeFinancialEntries();
-  const sales = activeSales();
-  const openRec = openReceivables();
-  const openPayables = getOpenPayables();
+  const allActiveEntries = activeFinancialEntries();
+  const allSales = activeSales();
+  const reportId = selectedFinancialReportId();
+  const reportCycle = getFinancialCycle(reportId);
+  el.financialReportInfo.textContent = reportId === "all"
+    ? "Exibindo o relatório de todas as carteiras."
+    : `Exibindo: ${reportCycle?.name || "Carteira"}${reportCycle?.endedAt ? " (encerrada)" : " (atual)"}.`;
+  const activeEntries = allActiveEntries.filter((entry) => isInFinancialCycle(entry.date, reportId));
+  const sales = allSales.filter((sale) => isInFinancialCycle(sale.date, reportId));
+  const openRec = openReceivables().filter((receivable) => isInFinancialCycle(receivable.date, reportId));
+  const openPayables = getOpenPayables().filter((payable) => isInFinancialCycle(payable.purchaseDate, reportId));
+  const cycleLosses = state.losses.filter((loss) => isInFinancialCycle(loss.date, reportId));
 
   const entriesIn = activeEntries.filter((e) => e.type === "entrada").reduce((sum, e) => sum + e.amount, 0);
   const exits = activeEntries.filter((e) => e.type === "saida").reduce((sum, e) => sum + e.amount, 0);
@@ -1845,7 +2006,7 @@ function renderFinancialSection() {
   const fiadoTotal = sales.filter((s) => s.paymentMethod === "fiado").reduce((sum, s) => sum + s.finalAmount, 0);
   const receivableTotal = openRec.reduce((sum, r) => sum + r.amount, 0);
   const cogs = sales.reduce((sum, s) => sum + s.cogs, 0);
-  const lossesCost = getLossesCost();
+  const lossesCost = cycleLosses.reduce((sum, loss) => sum + loss.estimatedCost, 0);
   const gross = salesTotal - cogs;
   const extraExpenses = activeEntries.filter((e) => e.type === "saida" && e.category !== "compra_insumo").reduce((sum, e) => sum + e.amount, 0);
   const net = gross - extraExpenses - lossesCost;
@@ -1966,8 +2127,9 @@ function renderFinancialSection() {
 }
 
 function renderPainel() {
-  const entries = activeFinancialEntries();
-  const sales = activeSales();
+  const currentCycleId = state.currentFinancialCycleId;
+  const entries = activeFinancialEntries().filter((entry) => isInFinancialCycle(entry.date, currentCycleId));
+  const sales = activeSales().filter((sale) => isInFinancialCycle(sale.date, currentCycleId));
   const openRec = openReceivables();
   const openPayables = getOpenPayables();
 
@@ -1975,7 +2137,9 @@ function renderPainel() {
   const cashToday = entries.filter((e) => e.type === "entrada" && isSameDay(e.date)).reduce((sum, e) => sum + e.amount, 0);
   const expToday = entries.filter((e) => e.type === "saida" && isSameDay(e.date)).reduce((sum, e) => sum + e.amount, 0);
   const cogsToday = sales.filter((s) => isSameDay(s.date)).reduce((sum, s) => sum + s.cogs, 0);
-  const lossToday = state.losses.filter((l) => isSameDay(l.date)).reduce((sum, l) => sum + l.estimatedCost, 0);
+  const lossToday = state.losses
+    .filter((loss) => isInFinancialCycle(loss.date, currentCycleId) && isSameDay(loss.date))
+    .reduce((sum, loss) => sum + loss.estimatedCost, 0);
   const extraExpToday = entries.filter((e) => e.type === "saida" && e.category !== "compra_insumo" && isSameDay(e.date)).reduce((sum, e) => sum + e.amount, 0);
   const profitDay = salesToday - cogsToday - extraExpToday - lossToday;
   const stockQty = state.productsStock.reduce((sum, p) => sum + p.current, 0);
@@ -2900,7 +3064,9 @@ function compactBackupData() {
     receivables: state.receivables,
     payables: state.payables,
     adjustments: state.stockAdjustments,
-    losses: state.losses
+    losses: state.losses,
+    financialCycles: state.financialCycles,
+    currentFinancialCycleId: state.currentFinancialCycleId
   };
 }
 
@@ -3249,7 +3415,9 @@ async function restoreRemoteBackup() {
       receivables: remoteData.receivables || [],
       payables: remoteData.payables || [],
       stockAdjustments: remoteData.adjustments || [],
-      losses: remoteData.losses || []
+      losses: remoteData.losses || [],
+      financialCycles: remoteData.financialCycles || [],
+      currentFinancialCycleId: remoteData.currentFinancialCycleId || null
     });
 
     saveState();
@@ -3305,6 +3473,7 @@ function renderAll() {
   renderReceivablesTable();
   renderPayablesSection();
   renderAdjustmentsTable();
+  renderFinancialCycleControls();
   renderFinancialSection();
   renderPainel();
   renderProductionPreview();
@@ -3435,6 +3604,9 @@ function bindEvents() {
     el.manualPayLaterFields.hidden = !el.manualPayLater.checked;
   });
   el.manualClear.addEventListener("click", resetManualEntryForm);
+  el.financialSaveCycleName.addEventListener("click", saveCurrentFinancialCycleName);
+  el.financialNewCycle.addEventListener("click", startNewFinancialCycle);
+  el.financialCycleReport.addEventListener("change", renderFinancialSection);
 
   [el.financialFilterPeriod, el.financialFilterStart, el.financialFilterEnd].forEach((node) => {
     node.addEventListener("change", renderFinancialSection);

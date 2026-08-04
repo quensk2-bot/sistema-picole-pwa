@@ -1,4 +1,4 @@
-const CACHE_VERSION = "picole-cache-v12";
+const CACHE_VERSION = "picole-cache-v13";
 const CORE_ASSETS = [
   "/",
   "/index.html",
