@@ -95,11 +95,11 @@
         </label>
         <label>
           Quantidade minima
-          <input id="ingredient-min" inputmode="decimal" required />
+          <input id="ingredient-min" inputmode="decimal" data-number-format="quantity" placeholder="0,000" required />
         </label>
         <label>
           Quantidade por embalagem
-          <input id="ingredient-pack-qty" inputmode="decimal" required />
+          <input id="ingredient-pack-qty" inputmode="decimal" data-number-format="quantity" placeholder="0,000" required />
         </label>
         <label>
           Unidade da embalagem
@@ -113,11 +113,11 @@
         </label>
         <label>
           Quantidade comprada (embalagens)
-          <input id="ingredient-pack-count" inputmode="numeric" required />
+          <input id="ingredient-pack-count" inputmode="numeric" data-number-format="integer" placeholder="0" required />
         </label>
         <label>
           Valor total pago (R$)
-          <input id="ingredient-total-paid" inputmode="decimal" required />
+          <input id="ingredient-total-paid" inputmode="decimal" data-number-format="money" placeholder="0,00" required />
         </label>
         <label>
           Forma de pagamento
@@ -173,7 +173,7 @@
           </label>
           <label>
             Quantidade por picole
-              <input id="recipe-ingredient-amount" inputmode="decimal" />
+              <input id="recipe-ingredient-amount" inputmode="decimal" data-number-format="quantity" placeholder="0,000" />
           </label>
           <label>
             Unidade
@@ -215,7 +215,7 @@
         </label>
         <label>
           Quantidade de picoles
-          <input id="production-qty" inputmode="numeric" required />
+          <input id="production-qty" inputmode="numeric" data-number-format="integer" placeholder="0" required />
         </label>
         <div class="card-lite" id="production-preview"></div>
         <div class="actions">
@@ -252,7 +252,7 @@
         </label>
         <label>
           Quantidade
-          <input id="adjust-qty" inputmode="decimal" required />
+          <input id="adjust-qty" inputmode="decimal" data-number-format="quantity" placeholder="0,000" required />
         </label>
         <label>
           Motivo
@@ -293,7 +293,7 @@
           </label>
           <label>
             Valor (R$)
-            <input id="adjust-financial-amount" inputmode="decimal" />
+            <input id="adjust-financial-amount" inputmode="decimal" data-number-format="money" placeholder="0,00" />
           </label>
           <label>
             Forma pagamento
@@ -319,7 +319,7 @@
         </label>
         <label>
           Quantidade perdida
-          <input id="loss-qty" inputmode="numeric" required />
+          <input id="loss-qty" inputmode="numeric" data-number-format="integer" placeholder="0" required />
         </label>
         <label>
           Motivo
@@ -350,15 +350,15 @@
         </label>
         <label>
           Quantidade
-          <input id="sale-qty" inputmode="numeric" required />
+          <input id="sale-qty" inputmode="numeric" data-number-format="integer" placeholder="0" required />
         </label>
         <label>
           Preco unitario (R$)
-          <input id="sale-unit-price" inputmode="decimal" required />
+          <input id="sale-unit-price" inputmode="decimal" data-number-format="money" placeholder="0,00" required />
         </label>
         <label>
           Desconto (R$)
-          <input id="sale-discount" inputmode="decimal" value="0" />
+          <input id="sale-discount" inputmode="decimal" data-number-format="money" value="0,00" />
         </label>
         <label>
           Valor total
@@ -485,7 +485,7 @@
         </label>
         <label>
           Valor (R$)
-          <input id="manual-amount" inputmode="decimal" required />
+          <input id="manual-amount" inputmode="decimal" data-number-format="money" placeholder="0,00" required />
         </label>
         <label>
           Forma de pagamento
@@ -604,11 +604,11 @@
         </label>
         <label>
           Preco para divulgacao (R$)
-          <input id="promo-price" inputmode="decimal" required />
+          <input id="promo-price" inputmode="decimal" data-number-format="money" placeholder="0,00" required />
         </label>
         <label>
           Quantidade disponivel (opcional)
-          <input id="promo-available" inputmode="numeric" />
+          <input id="promo-available" inputmode="numeric" data-number-format="integer" placeholder="0" />
         </label>
         <label>
           Modelo de mensagem
@@ -727,7 +727,7 @@
         <input id="payable-payment-id" type="hidden" />
         <label>
           Valor pago (R$)
-          <input id="payable-payment-amount" inputmode="decimal" required />
+          <input id="payable-payment-amount" inputmode="decimal" data-number-format="money" placeholder="0,00" required />
         </label>
         <label>
           Data do pagamento

@@ -1,6 +1,6 @@
 const STORAGE_KEY = "picole_app_v1";
 const SETTINGS_KEY = "picole_app_settings_v1";
-const APP_VERSION = "v3.2.2";
+const APP_VERSION = "v3.3.3";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
@@ -240,7 +240,14 @@ function uid() {
 }
 
 function money(value) {
-  return Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return roundMoney(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function roundMoney(value) {
+  if (value == null || value === "") return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return NaN;
+  return Math.round((n + Math.sign(n) * Number.EPSILON) * 100) / 100;
 }
 
 function formatQty(value, unit) {
@@ -267,18 +274,144 @@ function datetimeLocalNow() {
 
 function parseNumberInput(raw) {
   if (raw == null) return 0;
-  let normalized = String(raw).trim().replace(/\s+/g, "");
+  let normalized = String(raw)
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/R\$/gi, "")
+    .replace(/[^0-9,.-]/g, "");
+  if (!normalized) return 0;
+
   const hasComma = normalized.includes(",");
   const hasDot = normalized.includes(".");
 
   if (hasComma && hasDot) {
-    normalized = normalized.replace(/\./g, "").replace(/,/g, ".");
+    const decimalSeparator = normalized.lastIndexOf(",") > normalized.lastIndexOf(".") ? "," : ".";
+    const thousandsSeparator = decimalSeparator === "," ? "." : ",";
+    normalized = normalized.replace(new RegExp(`\\${thousandsSeparator}`, "g"), "");
+    if (decimalSeparator === ",") normalized = normalized.replace(/,/g, ".");
   } else if (hasComma) {
-    normalized = normalized.replace(/,/g, ".");
+    const parts = normalized.split(",");
+    const decimals = parts.pop();
+    normalized = `${parts.join("")}.${decimals}`;
+  } else if (hasDot) {
+    const parts = normalized.split(".");
+    const looksGrouped = parts.length > 2
+      ? parts.slice(1).every((part) => part.length === 3)
+      : parts[0] !== "0" && parts[1]?.length === 3;
+    if (looksGrouped) {
+      normalized = parts.join("");
+    } else if (parts.length > 2) {
+      const decimals = parts.pop();
+      normalized = `${parts.join("")}.${decimals}`;
+    }
   }
 
   const n = Number(normalized);
   return Number.isFinite(n) ? n : NaN;
+}
+
+function formatNumericInput(input) {
+  if (!input || !input.value.trim()) return;
+  const value = parseNumberInput(input.value);
+  if (!Number.isFinite(value)) return;
+
+  const format = input.dataset.numberFormat;
+  const isWholeUnit = format === "quantity" && quantityInputUnit(input) === "un";
+  const options = format === "money"
+    ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+    : format === "integer" || isWholeUnit
+      ? { maximumFractionDigits: Number.isInteger(value) ? 0 : 6 }
+      : { minimumFractionDigits: 3, maximumFractionDigits: 3 };
+
+  input.value = value.toLocaleString("pt-BR", options);
+}
+
+function quantityInputUnit(input) {
+  if (!input) return "";
+  if (input.id === "ingredient-min") return el.ingredientBaseUnit.value;
+  if (input.id === "ingredient-pack-qty") return el.ingredientPackUnit.value;
+  if (input.id === "recipe-ingredient-amount") return el.recipeIngredientUnit.value;
+  if (input.id === "adjust-qty") {
+    const [itemType, itemId] = (el.adjustItem.value || "").split(":");
+    if (itemType === "ingredient") return getIngredientById(itemId)?.baseUnit || "";
+    if (itemType === "product") return "un";
+  }
+  return "";
+}
+
+function syncQuantityInputPlaceholders() {
+  [el.ingredientMin, el.ingredientPackQty, el.recipeIngredientAmount, el.adjustQty].forEach((input) => {
+    input.placeholder = quantityInputUnit(input) === "un" ? "0" : "0,000";
+  });
+}
+
+function fixedDecimalScale(input) {
+  const format = input.dataset.numberFormat;
+  if (format === "money") return 100;
+  if (format === "quantity" && quantityInputUnit(input) !== "un") return 1000;
+  return 0;
+}
+
+function renderFixedDecimalDigits(input, digits) {
+  const scale = fixedDecimalScale(input);
+  const cleanDigits = String(digits || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  const value = Number(cleanDigits || 0) / scale;
+  input.dataset.maskDigits = cleanDigits;
+  input.value = value.toLocaleString("pt-BR", {
+    minimumFractionDigits: scale === 100 ? 2 : 3,
+    maximumFractionDigits: scale === 100 ? 2 : 3
+  });
+  input.setSelectionRange?.(input.value.length, input.value.length);
+}
+
+function formatNumericInputWhileTyping(event) {
+  const input = event.target.closest?.("[data-number-format]");
+  if (!input) return;
+
+  const scale = fixedDecimalScale(input);
+  if (!scale) {
+    formatNumericInput(input);
+    return;
+  }
+
+  let digits = input.dataset.maskFresh === "true" ? "" : (input.dataset.maskDigits || "");
+  const typedDigits = String(event.data || "").replace(/\D/g, "");
+
+  if (event.inputType === "insertFromPaste") {
+    digits = input.value.replace(/\D/g, "");
+  } else if (event.inputType?.startsWith("delete")) {
+    digits = digits.slice(0, -1);
+  } else if (typedDigits) {
+    digits += typedDigits;
+  }
+
+  input.dataset.maskFresh = "false";
+  renderFixedDecimalDigits(input, digits);
+}
+
+function bindNumericInputFormatting() {
+  document.querySelectorAll("[data-number-format]").forEach(formatNumericInput);
+  document.addEventListener("focusin", (event) => {
+    const input = event.target.closest?.("[data-number-format]");
+    if (!input || !fixedDecimalScale(input)) return;
+    input.dataset.maskDigits = "";
+    input.dataset.maskFresh = "true";
+    input.select?.();
+  });
+  document.addEventListener("input", (event) => {
+    if (!event.isComposing) formatNumericInputWhileTyping(event);
+  });
+  document.addEventListener("keydown", (event) => {
+    const input = event.target.closest?.("[data-number-format]");
+    if (input && fixedDecimalScale(input) && [",", "."].includes(event.key)) event.preventDefault();
+  });
+  document.addEventListener("focusout", (event) => {
+    const input = event.target.closest?.("[data-number-format]");
+    if (!input) return;
+    delete input.dataset.maskDigits;
+    delete input.dataset.maskFresh;
+    formatNumericInput(input);
+  });
 }
 
 function toBaseUnit(quantity, unit) {
@@ -317,7 +450,7 @@ function normalizeState(raw) {
     sold: Number(item.sold || 0),
     current: Number(item.current || 0),
     costPerUnit: Number(item.costPerUnit || 0),
-    salePrice: Number(item.salePrice || 0),
+    salePrice: roundMoney(item.salePrice || 0),
     lastProductionAt: item.lastProductionAt || null
   }));
 
@@ -325,7 +458,7 @@ function normalizeState(raw) {
     id: entry.id || uid(),
     type: entry.type,
     category: entry.category || "outras_despesas",
-    amount: Number(entry.amount || 0),
+    amount: roundMoney(entry.amount || 0),
     paymentMethod: entry.paymentMethod || "nao_informado",
     date: entry.date || new Date().toISOString(),
     description: entry.description || "",
@@ -341,17 +474,17 @@ function normalizeState(raw) {
     recipeId: sale.recipeId,
     flavor: sale.flavor || "Sabor",
     qty: Number(sale.qty || 0),
-    unitPrice: Number(sale.unitPrice || 0),
-    subtotal: Number(sale.subtotal || 0),
-    discount: Number(sale.discount || 0),
-    finalAmount: Number(sale.finalAmount || 0),
+    unitPrice: roundMoney(sale.unitPrice || 0),
+    subtotal: roundMoney(sale.subtotal || 0),
+    discount: roundMoney(sale.discount || 0),
+    finalAmount: roundMoney(sale.finalAmount || 0),
     paymentMethod: sale.paymentMethod || "dinheiro",
     customerName: sale.customerName || "",
     note: sale.note || "",
     date: sale.date || new Date().toISOString(),
     status: sale.status || "ativa",
-    cogs: Number(sale.cogs || 0),
-    grossProfit: Number(sale.grossProfit || 0),
+    cogs: roundMoney(sale.cogs || 0),
+    grossProfit: roundMoney(sale.grossProfit || 0),
     received: Boolean(sale.received || sale.paymentMethod !== "fiado"),
     receivableId: sale.receivableId || null,
     financialEntryIds: Array.isArray(sale.financialEntryIds) ? sale.financialEntryIds : [],
@@ -363,7 +496,7 @@ function normalizeState(raw) {
     saleId: r.saleId,
     customerName: r.customerName || "Cliente",
     date: r.date || new Date().toISOString(),
-    amount: Number(r.amount || 0),
+    amount: roundMoney(r.amount || 0),
     note: r.note || "",
     status: r.status || "aberto",
     paidAt: r.paidAt || null,
@@ -371,9 +504,9 @@ function normalizeState(raw) {
   }));
 
   normalized.payables = normalized.payables.map((p) => {
-    const originalAmount = Number(p.originalAmount || 0);
-    const paidAmount = Number(p.paidAmount || 0);
-    const pendingAmount = Math.max(0, Number(p.pendingAmount != null ? p.pendingAmount : originalAmount - paidAmount));
+    const originalAmount = roundMoney(p.originalAmount || 0);
+    const paidAmount = roundMoney(p.paidAmount || 0);
+    const pendingAmount = roundMoney(Math.max(0, Number(p.pendingAmount != null ? p.pendingAmount : originalAmount - paidAmount)));
     const payments = Array.isArray(p.payments) ? p.payments : [];
     return {
       id: p.id || uid(),
@@ -390,7 +523,7 @@ function normalizeState(raw) {
       notes: p.notes || "",
       payments: payments.map((pay) => ({
         id: pay.id || uid(),
-        amount: Number(pay.amount || 0),
+        amount: roundMoney(pay.amount || 0),
         date: pay.date || new Date().toISOString(),
         paymentMethod: pay.paymentMethod || "nao_informado",
         note: pay.note || "",
@@ -589,7 +722,8 @@ function addFinancialEntry(entry) {
     sourceId: entry.sourceId || null,
     paymentMethod: entry.paymentMethod || "nao_informado",
     note: entry.note || "",
-    ...entry
+    ...entry,
+    amount: roundMoney(entry.amount)
   };
   state.financialEntries.push(newEntry);
   return newEntry;
@@ -628,8 +762,8 @@ function recalcPayable(payable) {
   const paid = payable.payments
     .filter((p) => p.status !== "cancelado")
     .reduce((sum, p) => sum + Number(p.amount || 0), 0);
-  payable.paidAmount = paid;
-  payable.pendingAmount = Math.max(0, Number(payable.originalAmount || 0) - paid);
+  payable.paidAmount = roundMoney(paid);
+  payable.pendingAmount = roundMoney(Math.max(0, Number(payable.originalAmount || 0) - payable.paidAmount));
   payable.status = payableComputedStatus(payable);
   payable.updatedAt = new Date().toISOString();
 }
@@ -668,6 +802,7 @@ function payableStatusClass(status) {
 }
 
 function createPayable(payload) {
+  const originalAmount = roundMoney(payload.originalAmount);
   const payable = {
     id: uid(),
     originType: payload.originType,
@@ -676,9 +811,9 @@ function createPayable(payload) {
     description: payload.description || "Conta a pagar",
     purchaseDate: payload.purchaseDate,
     dueDate: payload.dueDate,
-    originalAmount: Number(payload.originalAmount || 0),
+    originalAmount,
     paidAmount: 0,
-    pendingAmount: Number(payload.originalAmount || 0),
+    pendingAmount: originalAmount,
     status: "pendente",
     notes: payload.notes || "",
     payments: [],
@@ -793,6 +928,7 @@ function openPayablePaymentModal(payableId) {
   if (["paga", "cancelada"].includes(payableComputedStatus(payable))) return;
   el.payablePaymentId.value = payable.id;
   el.payablePaymentAmount.value = String(Number(payable.pendingAmount || 0)).replace(".", ",");
+  formatNumericInput(el.payablePaymentAmount);
   el.payablePaymentDate.value = dateInputToday();
   el.payablePaymentMethod.value = "pix";
   el.payablePaymentNote.value = "";
@@ -1106,7 +1242,7 @@ function renderProductsStock() {
         { label: "Produzida", value: `${item.produced} un` },
         { label: "Vendida", value: `${item.sold} un` },
         { label: "Custo medio", value: money(item.costPerUnit) },
-        { label: "Preco venda", value: `<input inputmode="decimal" value="${item.salePrice || 0}" data-sale-price-input="${item.recipeId}" /><button class="inline" data-save-sale-price="${item.recipeId}">Salvar</button>` },
+        { label: "Preco venda", value: `<input inputmode="decimal" data-number-format="money" value="${roundMoney(item.salePrice || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" data-sale-price-input="${item.recipeId}" /><button class="inline" data-save-sale-price="${item.recipeId}">Salvar</button>` },
         { label: "Lucro estimado", value: item.salePrice ? money(margin) : "-" },
         { label: "Valor estoque", value: money(totalStockValue) },
         { label: "Ultima producao", value: item.lastProductionAt ? dateBR(item.lastProductionAt) : "-" }
@@ -1130,7 +1266,7 @@ function renderProductsStock() {
         <td>${item.sold}</td>
         <td>${money(item.costPerUnit)}</td>
         <td>
-          <input inputmode="decimal" value="${item.salePrice || 0}" data-sale-price-input="${item.recipeId}" />
+          <input inputmode="decimal" data-number-format="money" value="${roundMoney(item.salePrice || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" data-sale-price-input="${item.recipeId}" />
           <button class="inline" data-save-sale-price="${item.recipeId}">Salvar</button>
         </td>
         <td>${item.salePrice ? money(margin) : "-"}</td>
@@ -1531,7 +1667,7 @@ function handlePayablePaymentSubmit(event) {
   const payable = state.payables.find((p) => p.id === payableId);
   if (!payable) return showToast("Conta nao encontrada.");
 
-  const amount = parseNumberInput(el.payablePaymentAmount.value || 0);
+  const amount = roundMoney(parseNumberInput(el.payablePaymentAmount.value || 0));
   const date = el.payablePaymentDate.value;
   const method = el.payablePaymentMethod.value;
   const note = el.payablePaymentNote.value.trim();
@@ -1928,14 +2064,15 @@ function syncSalePriceFromStock() {
   if (!stock) return;
   const fallback = stock.salePrice > 0 ? stock.salePrice : stock.costPerUnit;
   el.saleUnitPrice.value = fallback.toFixed(2).replace(".", ",");
+  formatNumericInput(el.saleUnitPrice);
 }
 
 function computeSaleTotals() {
   const qty = parseNumberInput(el.saleQty.value || 0);
   const unit = parseNumberInput(el.saleUnitPrice.value || 0);
   const discount = parseNumberInput(el.saleDiscount.value || 0);
-  const subtotal = (Number.isFinite(qty) ? qty : 0) * (Number.isFinite(unit) ? unit : 0);
-  const finalValue = Math.max(0, subtotal - (Number.isFinite(discount) ? discount : 0));
+  const subtotal = roundMoney((Number.isFinite(qty) ? qty : 0) * (Number.isFinite(unit) ? unit : 0));
+  const finalValue = roundMoney(Math.max(0, subtotal - (Number.isFinite(discount) ? discount : 0)));
   el.saleSubtotal.value = money(subtotal);
   el.saleFinal.value = money(finalValue);
   return { subtotal, finalValue };
@@ -1974,7 +2111,7 @@ async function handleIngredientSubmit(event) {
   const packQty = parseNumberInput(el.ingredientPackQty.value || 0);
   const packUnit = el.ingredientPackUnit.value;
   const packCount = parseNumberInput(el.ingredientPackCount.value || 0);
-  const totalPaid = parseNumberInput(el.ingredientTotalPaid.value || 0);
+  const totalPaid = roundMoney(parseNumberInput(el.ingredientTotalPaid.value || 0));
   const paymentMethod = el.ingredientPaymentMethod.value;
   const supplier = el.ingredientSupplier.value.trim();
   const dueDate = el.ingredientDueDate.value;
@@ -2134,7 +2271,7 @@ function handleProductionSubmit(event) {
     recipeId,
     qty,
     date: new Date().toISOString(),
-    totalCost: costPerUnit * qty,
+    totalCost: roundMoney(costPerUnit * qty),
     costPerUnit
   });
 
@@ -2149,8 +2286,8 @@ function handleSaleSubmit(event) {
   event.preventDefault();
   const stock = getProductStockByRecipeId(el.saleProduct.value);
   const qty = parseNumberInput(el.saleQty.value || 0);
-  const unitPrice = parseNumberInput(el.saleUnitPrice.value || 0);
-  const discount = parseNumberInput(el.saleDiscount.value || 0);
+  const unitPrice = roundMoney(parseNumberInput(el.saleUnitPrice.value || 0));
+  const discount = roundMoney(parseNumberInput(el.saleDiscount.value || 0));
   const paymentMethod = el.salePayment.value;
   const customerName = el.saleCustomer.value.trim();
   const note = el.saleNote.value.trim();
@@ -2161,9 +2298,9 @@ function handleSaleSubmit(event) {
   if (qty > stock.current) return showToast("Venda acima do estoque disponivel.");
   if (!Number.isFinite(unitPrice) || unitPrice < 0) return showToast("Preco unitario invalido.");
 
-  const subtotal = qty * unitPrice;
+  const subtotal = roundMoney(qty * unitPrice);
   if (!Number.isFinite(discount) || discount < 0 || discount > subtotal) return showToast("Desconto invalido.");
-  const finalAmount = subtotal - discount;
+  const finalAmount = roundMoney(subtotal - discount);
 
   if (paymentMethod === "fiado" && !customerName) return showToast("Para venda fiada, informe o nome do cliente.");
 
@@ -2184,8 +2321,8 @@ function handleSaleSubmit(event) {
     note,
     date: new Date(date).toISOString(),
     status: "ativa",
-    cogs: qty * stock.costPerUnit,
-    grossProfit: finalAmount - qty * stock.costPerUnit,
+    cogs: roundMoney(qty * stock.costPerUnit),
+    grossProfit: roundMoney(finalAmount - qty * stock.costPerUnit),
     received: paymentMethod !== "fiado",
     receivableId: null,
     financialEntryIds: [],
@@ -2301,7 +2438,7 @@ function handleManualEntrySubmit(event) {
   const type = el.manualType.value;
   const category = el.manualCategory.value;
   const description = el.manualDescription.value.trim();
-  const amount = parseNumberInput(el.manualAmount.value || 0);
+  const amount = roundMoney(parseNumberInput(el.manualAmount.value || 0));
   const paymentMethod = el.manualPayment.value;
   const date = el.manualDate.value;
   const note = el.manualNote.value.trim();
@@ -2393,7 +2530,7 @@ function handleStockAdjustmentSubmit(event) {
   if (reflectFinancial) {
     const finType = el.adjustFinancialType.value;
     const finCategory = (el.adjustFinancialCategory.value || "ajuste_estoque").trim();
-    const finAmount = parseNumberInput(el.adjustFinancialAmount.value || 0);
+    const finAmount = roundMoney(parseNumberInput(el.adjustFinancialAmount.value || 0));
     const finPayment = el.adjustFinancialPayment.value;
 
     if (!Number.isFinite(finAmount) || finAmount <= 0) return showToast("Valor financeiro do ajuste invalido.");
@@ -2449,7 +2586,7 @@ function handleLossSubmit(event) {
   stock.current -= qty;
   stock.sold += qty;
 
-  const estimatedCost = qty * stock.costPerUnit;
+  const estimatedCost = roundMoney(qty * stock.costPerUnit);
   state.losses.push({
     id: uid(),
     recipeId,
@@ -2502,6 +2639,7 @@ async function handleIngredientsTableClick(event) {
     el.ingredientDueDate.value = "";
     el.ingredientNote.value = ingredient.lastPurchaseNote || "";
     el.ingredientDate.value = ingredient.purchaseDate ? ingredient.purchaseDate.slice(0, 10) : dateInputToday();
+    el.ingredientForm.querySelectorAll("[data-number-format]").forEach(formatNumericInput);
     openView("ingredientes");
     return showToast("Modo edicao ativo. Ao salvar, soma nova compra no estoque.");
   }
@@ -2562,7 +2700,7 @@ function handleProductsStockClick(event) {
   if (!recipeId) return;
 
   const input = document.querySelector(`[data-sale-price-input="${recipeId}"]`);
-  const value = parseNumberInput(input ? input.value : 0);
+  const value = roundMoney(parseNumberInput(input ? input.value : 0));
   if (!Number.isFinite(value) || value < 0) return showToast("Preco de venda invalido.");
 
   const stock = getProductStockByRecipeId(recipeId);
@@ -2668,6 +2806,8 @@ function syncPromoPriceFromStock() {
   const price = stock.salePrice > 0 ? stock.salePrice : stock.costPerUnit;
   el.promoPrice.value = price.toFixed(2).replace(".", ",");
   el.promoAvailable.value = stock.current;
+  formatNumericInput(el.promoPrice);
+  formatNumericInput(el.promoAvailable);
   renderPromoPreview();
 }
 
@@ -3221,6 +3361,7 @@ async function registerServiceWorker() {
 }
 
 function bindEvents() {
+  bindNumericInputFormatting();
   el.tabs.forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
 
   el.quickButtons.forEach((btn) => btn.addEventListener("click", onQuickActionClick));
@@ -3232,6 +3373,8 @@ function bindEvents() {
   });
 
   el.ingredientForm.addEventListener("submit", handleIngredientSubmit);
+  el.ingredientBaseUnit.addEventListener("change", syncQuantityInputPlaceholders);
+  el.ingredientPackUnit.addEventListener("change", syncQuantityInputPlaceholders);
   el.ingredientCancel.addEventListener("click", resetIngredientForm);
   el.ingredientClear.addEventListener("click", resetIngredientForm);
   el.ingredientsTableWrap.addEventListener("click", handleIngredientsTableClick);
@@ -3239,7 +3382,9 @@ function bindEvents() {
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
   el.recipeIngredientSelect.addEventListener("change", () => {
     syncRecipeUnitFromSelected();
+    syncQuantityInputPlaceholders();
   });
+  el.recipeIngredientUnit.addEventListener("change", syncQuantityInputPlaceholders);
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
   el.recipeClear.addEventListener("click", resetRecipeForm);
@@ -3257,6 +3402,7 @@ function bindEvents() {
   el.productsStockWrap.addEventListener("click", handleProductsStockClick);
 
   el.stockAdjustmentForm.addEventListener("submit", handleStockAdjustmentSubmit);
+  el.adjustItem.addEventListener("change", syncQuantityInputPlaceholders);
   el.adjustFinancial.addEventListener("change", () => {
     el.adjustFinancialFields.hidden = !el.adjustFinancial.checked;
   });
@@ -3377,6 +3523,7 @@ function init() {
   resetLossForm();
 
   bindEvents();
+  syncQuantityInputPlaceholders();
   ensureDeviceId();
   renderAll();
   fetchBackupStatus();
