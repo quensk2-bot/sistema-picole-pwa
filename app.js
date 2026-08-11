@@ -1,6 +1,6 @@
 const STORAGE_KEY = "picole_app_v1";
 const SETTINGS_KEY = "picole_app_settings_v1";
-const APP_VERSION = "v3.4.0";
+const APP_VERSION = "v3.4.1";
 const BRAND_NAME = "Delícia da Ziany";
 const BRAND_PHONE = "65 8467-9634";
 const BRAND_ART_PATH = "assets/branding/delicia-da-ziany.png";
@@ -439,6 +439,16 @@ function areUnitsCompatible(baseUnit, inputUnit) {
   return units[baseUnit].group === units[inputUnit].group;
 }
 
+function normalizeWholeUnitValue(value) {
+  const quantity = Number(value || 0);
+  if (!Number.isFinite(quantity) || Number.isInteger(quantity)) return quantity;
+  return Math.round(quantity * 1000);
+}
+
+function isValidQuantityForUnit(value, unit) {
+  return Number.isFinite(value) && (unit !== "un" || Number.isInteger(value));
+}
+
 function normalizeState(raw) {
   const data = raw && typeof raw === "object" ? raw : {};
   const normalized = {
@@ -456,6 +466,33 @@ function normalizeState(raw) {
     losses: Array.isArray(data.losses) ? data.losses : [],
     backupInfo: data.backupInfo || structuredClone(initialState.backupInfo)
   };
+
+  // Corrige registros criados pela mascara antiga, que dividia tambem
+  // quantidades inteiras (palitos, embalagens etc.) por 1.000.
+  normalized.ingredients = normalized.ingredients.map((item) => {
+    const ingredient = { ...item };
+    if (ingredient.baseUnit === "un") {
+      ingredient.minBase = normalizeWholeUnitValue(ingredient.minBase);
+      ingredient.stockBase = normalizeWholeUnitValue(ingredient.stockBase);
+      ingredient.lastBoughtQtyBase = normalizeWholeUnitValue(ingredient.lastBoughtQtyBase);
+    }
+    if (ingredient.lastPackUnit === "un") {
+      ingredient.lastPackQty = normalizeWholeUnitValue(ingredient.lastPackQty);
+    }
+    return ingredient;
+  });
+
+  normalized.recipes = normalized.recipes.map((recipe) => ({
+    ...recipe,
+    items: Array.isArray(recipe.items)
+      ? recipe.items.map((item) => {
+        const ingredient = normalized.ingredients.find((candidate) => candidate.id === item.ingredientId);
+        return ingredient?.baseUnit === "un"
+          ? { ...item, qtyBase: normalizeWholeUnitValue(item.qtyBase) }
+          : { ...item };
+      })
+      : []
+  }));
 
   normalized.productsStock = normalized.productsStock.map((item) => ({
     recipeId: item.recipeId,
@@ -1896,6 +1933,14 @@ function aggregateBy(items, keyGetter, valueGetter) {
   return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }
 
+function resetQuantityForUnitChange(input) {
+  if (!input) return;
+  input.value = "";
+  delete input.dataset.maskDigits;
+  delete input.dataset.maskFresh;
+  syncQuantityInputPlaceholders();
+}
+
 function getFinancialCycle(cycleId) {
   return state.financialCycles.find((cycle) => cycle.id === cycleId) || null;
 }
@@ -2286,6 +2331,9 @@ async function handleIngredientSubmit(event) {
   if (!name) return showToast("Informe o nome do ingrediente.");
   if (!areUnitsCompatible(baseUnit, packUnit)) return showToast("Unidade da embalagem nao combina com a unidade de controle.");
   if (!Number.isFinite(minBase) || minBase < 0) return showToast("Quantidade minima invalida.");
+  if (!isValidQuantityForUnit(minBase, baseUnit)) return showToast("Quantidade minima em unidades deve ser um numero inteiro.");
+  if (!isValidQuantityForUnit(packQty, packUnit)) return showToast("Quantidade por embalagem em unidades deve ser um numero inteiro.");
+  if (!Number.isInteger(packCount) || packCount <= 0) return showToast("Quantidade de embalagens deve ser um numero inteiro maior que zero.");
 
   const boughtQtyBase = toBaseUnit(packQty * packCount, packUnit);
   if (!Number.isFinite(boughtQtyBase) || boughtQtyBase <= 0) return showToast("Quantidade comprada precisa ser maior que zero.");
@@ -2377,6 +2425,7 @@ function handleRecipeAddIngredient() {
   if (!ingredient) return showToast("Selecione um ingrediente valido.");
   if (!areUnitsCompatible(ingredient.baseUnit, unit)) return showToast("Unidade informada nao combina com o ingrediente.");
   if (!Number.isFinite(amount) || amount <= 0) return showToast("Quantidade por picole precisa ser maior que zero.");
+  if (!isValidQuantityForUnit(amount, unit)) return showToast("Quantidade em unidades deve ser um numero inteiro.");
 
   const already = currentRecipeItems.find((item) => String(item.ingredientId) === ingredientId);
   if (already) {
@@ -2675,6 +2724,7 @@ function handleStockAdjustmentSubmit(event) {
     if (!ing) return showToast("Ingrediente nao encontrado.");
     itemName = ing.name;
     unit = ing.baseUnit;
+    if (!isValidQuantityForUnit(qty, unit)) return showToast("Quantidade em unidades deve ser um numero inteiro.");
     if (direction === "saida" && qty > ing.stockBase) return showToast("Ajuste invalido: estoque de ingrediente insuficiente.");
     ing.stockBase = direction === "entrada" ? ing.stockBase + qty : ing.stockBase - qty;
   } else if (itemType === "product") {
@@ -2682,6 +2732,7 @@ function handleStockAdjustmentSubmit(event) {
     if (!prod) return showToast("Sabor nao encontrado.");
     itemName = prod.name;
     unit = "un";
+    if (!Number.isInteger(qty)) return showToast("Quantidade de picoles deve ser um numero inteiro.");
     if (direction === "saida" && qty > prod.current) return showToast("Ajuste invalido: estoque de picole insuficiente.");
     prod.current = direction === "entrada" ? prod.current + qty : prod.current - qty;
     if (direction === "entrada") prod.produced += qty;
@@ -3542,8 +3593,8 @@ function bindEvents() {
   });
 
   el.ingredientForm.addEventListener("submit", handleIngredientSubmit);
-  el.ingredientBaseUnit.addEventListener("change", syncQuantityInputPlaceholders);
-  el.ingredientPackUnit.addEventListener("change", syncQuantityInputPlaceholders);
+  el.ingredientBaseUnit.addEventListener("change", () => resetQuantityForUnitChange(el.ingredientMin));
+  el.ingredientPackUnit.addEventListener("change", () => resetQuantityForUnitChange(el.ingredientPackQty));
   el.ingredientCancel.addEventListener("click", resetIngredientForm);
   el.ingredientClear.addEventListener("click", resetIngredientForm);
   el.ingredientsTableWrap.addEventListener("click", handleIngredientsTableClick);
@@ -3551,9 +3602,9 @@ function bindEvents() {
   el.addIngredientToRecipe.addEventListener("click", handleRecipeAddIngredient);
   el.recipeIngredientSelect.addEventListener("change", () => {
     syncRecipeUnitFromSelected();
-    syncQuantityInputPlaceholders();
+    resetQuantityForUnitChange(el.recipeIngredientAmount);
   });
-  el.recipeIngredientUnit.addEventListener("change", syncQuantityInputPlaceholders);
+  el.recipeIngredientUnit.addEventListener("change", () => resetQuantityForUnitChange(el.recipeIngredientAmount));
   el.recipeForm.addEventListener("submit", handleRecipeSubmit);
   el.recipeCancel.addEventListener("click", resetRecipeForm);
   el.recipeClear.addEventListener("click", resetRecipeForm);
@@ -3571,7 +3622,7 @@ function bindEvents() {
   el.productsStockWrap.addEventListener("click", handleProductsStockClick);
 
   el.stockAdjustmentForm.addEventListener("submit", handleStockAdjustmentSubmit);
-  el.adjustItem.addEventListener("change", syncQuantityInputPlaceholders);
+  el.adjustItem.addEventListener("change", () => resetQuantityForUnitChange(el.adjustQty));
   el.adjustFinancial.addEventListener("change", () => {
     el.adjustFinancialFields.hidden = !el.adjustFinancial.checked;
   });
